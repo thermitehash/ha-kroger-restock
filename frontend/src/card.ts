@@ -1,11 +1,13 @@
 // "Restock scanner" card: scan or type items onto the Kroger Restock list and
 // see (and fix) the most recently added items.
 
-import { LitElement, css, html, nothing, type PropertyValues } from "lit";
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import "./camera";
 import type { RestockCameraScanner } from "./camera";
 import "./fix-dialog";
 import type { Candidate, RestockFixDialog } from "./fix-dialog";
+import "./pantry-dialog";
+import { decisionLine, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
 import { NativeScanner, externalBus, nativeScannerAvailable } from "./native-scanner";
 import {
   classifyInput,
@@ -47,7 +49,16 @@ export interface RecentItem {
   added?: number;
   can_undo?: boolean;
   candidates?: Candidate[];
+  tandoor?: {
+    note?: string | null;
+    pantry?: string | null;
+    pantry_state?: string | null;
+    checked?: string | null;
+    food?: string | null;
+  } | null;
 }
+
+const PANTRY_MODES: Record<string, PantryMode> = { link_pantry: "link", check_pantry: "check" };
 
 /** Where the card's own files (the .wasm reader) are served from. */
 function assetBase(): { base: string; version: string } {
@@ -357,6 +368,38 @@ export class KrogerRestockCard extends LitElement {
     return dialog;
   }
 
+  /** Open the pantry pop-up (link a Grocy product, or Order / Skip / Have it). */
+  openPantry(item: RecentItem, progress?: { index: number; total: number }): RestockPantryDialog {
+    document.querySelector("kroger-restock-pantry")?.remove();
+    const dialog = document.createElement("kroger-restock-pantry") as RestockPantryDialog;
+    dialog.item = item;
+    dialog.mode = PANTRY_MODES[item.status] ?? "check";
+    dialog.progress = progress;
+    dialog.callService = (service, data) => this.callService(service, data);
+    dialog.onDone = (response) => this.show(decisionLine(response, item.name));
+    document.body.appendChild(dialog);
+    return dialog;
+  }
+
+  /** The right pop-up for an item that needs a decision. */
+  openDecision(item: RecentItem, progress?: { index: number; total: number }) {
+    return item.status in PANTRY_MODES ? this.openPantry(item, progress) : this.openFix(item, progress);
+  }
+
+  /** "Have it" / "Order anyway" on an item the pantry already covers. */
+  async pantryDecision(item: RecentItem, decision: "order" | "have_it"): Promise<void> {
+    await this.enqueue(async () => {
+      this._busy = true;
+      try {
+        this.show(decisionLine(await this.callService("pantry_decision", { item_id: item.item_id, decision }), item.name));
+      } catch (err) {
+        this.showError(err);
+      } finally {
+        this._busy = false;
+      }
+    });
+  }
+
   /** "Fix" button: walk every item that needs a product pick, one by one. */
   fixAll(): void {
     const queue = this.needsFix.map((i) => i.item_id);
@@ -371,7 +414,17 @@ export class KrogerRestockCard extends LitElement {
       const id = queue.shift();
       if (id === undefined) return;
       index += 1;
-      const dialog = this.openFix(current.get(id)!, { index, total });
+      const item = current.get(id)!;
+      if (item.status in PANTRY_MODES) {
+        const dialog = this.openPantry(item, { index, total });
+        dialog.onDone = (response) => {
+          this.show(decisionLine(response, item.name));
+          next();
+        };
+        dialog.onSkip = next;
+        return;
+      }
+      const dialog = this.openFix(item, { index, total });
       dialog.onDone = (response, kind) => {
         this.show(kind === "remove" ? quantityLine(response) : resultLine(response));
         next();
@@ -447,8 +500,38 @@ export class KrogerRestockCard extends LitElement {
             : html`<ul class="rows">
                 ${rows.map((item) => this.renderRow(item))}
               </ul>`}
+        ${this.renderConnections()}
       </ha-card>
     `;
+  }
+
+  /** Tandoor / Grocy status lines (only when set up). */
+  private renderConnections() {
+    const c = this.stateObj?.attributes?.connections;
+    if (!c || (!c.tandoor?.configured && !c.grocy?.configured)) return nothing;
+    const clock = (iso?: string | null) => {
+      if (!iso) return "never";
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? "never" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    };
+    const lines: TemplateResult[] = [];
+    if (c.tandoor?.configured) {
+      const n = c.tandoor.last_counts;
+      const counts = n ? ` · ${n.imported} new, ${n.in_pantry} in pantry, ${n.ordered} ordered, ${n.waiting} waiting` : "";
+      lines.push(
+        html`<div class=${c.tandoor.error ? "conn error" : "conn"}>
+          Tandoor: ${c.tandoor.error ? `can't connect (${c.tandoor.error})` : `imported ${clock(c.tandoor.last_import)}${counts}`}
+        </div>`,
+      );
+    }
+    if (c.grocy?.configured) {
+      lines.push(
+        html`<div class=${c.grocy.error ? "conn error" : "conn"}>
+          Pantry: ${c.grocy.error ? `Grocy didn't answer (${c.grocy.error})` : `checked ${clock(c.grocy.last_check)}`}
+        </div>`,
+      );
+    }
+    return html`<div class="connections">${lines}</div>`;
   }
 
   private renderFixButton() {
@@ -469,6 +552,8 @@ export class KrogerRestockCard extends LitElement {
   private renderRow(item: RecentItem) {
     const actions = this._config.show_actions;
     const review = item.status === "needs_review" || item.status === "unmatched";
+    const t = item.tandoor;
+    const pantryAction = item.status === "link_pantry" ? "Link" : item.status === "check_pantry" ? "Check" : "";
     const confirming = this._confirmRemove === item.item_id;
     const name = [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
     const outNow = item.status === "in_cart" && /out of stock/i.test(item.status_text ?? "");
@@ -480,6 +565,23 @@ export class KrogerRestockCard extends LitElement {
         <div class="sub">
           ${item.status_text ?? item.status}${item.at ? html` · ${relativeTime(item.at)}` : nothing}
         </div>
+        ${t
+          ? html`<div class="tandoor">
+              <span class="chip">Tandoor</span>${t.note ? html`<span class="note">${t.note}</span>` : nothing}${t.checked
+                ? html`<span class="checked">${t.checked}</span>`
+                : nothing}
+            </div>`
+          : nothing}
+        ${actions && item.status === "in_pantry"
+          ? html`<div class="inline-actions">
+              <button class="text" @click=${() => this.pantryDecision(item, "have_it")} ?disabled=${this._busy}>
+                Have it
+              </button>
+              <button class="text" @click=${() => this.pantryDecision(item, "order")} ?disabled=${this._busy}>
+                Order anyway
+              </button>
+            </div>`
+          : nothing}
       </div>
       ${actions
         ? html`<div class="actions">
@@ -489,8 +591,14 @@ export class KrogerRestockCard extends LitElement {
                 </button>`
               : nothing}
             ${review
-              ? html`<button class="text" @click=${() => this.openFix(item)}>Fix</button>`
+              ? html`<button class="text" @click=${() => this.openFix(item)}>
+                  ${item.status === "needs_review" && t ? "Choose" : "Fix"}
+                </button>`
               : nothing}
+            ${pantryAction
+              ? html`<button class="text" @click=${() => this.openPantry(item)}>${pantryAction}</button>`
+              : nothing}
+
             <button
               class="icon ${confirming ? "confirm" : ""}"
               @click=${() => this.setQuantity(item, item.quantity - 1)}
@@ -680,6 +788,58 @@ export class KrogerRestockCard extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .tandoor {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-top: 2px;
+      font-size: 12.5px;
+      color: var(--secondary-text-color);
+    }
+    .tandoor .chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid var(--divider-color);
+      color: var(--primary-text-color);
+    }
+    .tandoor .note {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .inline-actions {
+      display: flex;
+      gap: 4px;
+      margin: 2px 0 0 -8px;
+    }
+    .inline-actions button {
+      border: none;
+      background: transparent;
+      color: var(--primary-color);
+      font-weight: 500;
+      min-height: 36px;
+      padding: 0 8px;
+      border-radius: 18px;
+      cursor: pointer;
+    }
+    .connections {
+      padding: 6px 12px 10px;
+      border-top: 1px solid var(--divider-color);
+      font-size: 12px;
+      color: var(--secondary-text-color);
+    }
+    .connections .error {
+      color: var(--error-color, #db4437);
+    }
+    .status-in_pantry .sub {
+      color: var(--success-color, #43a047);
+    }
+    .status-check_pantry .sub,
+    .status-link_pantry .sub,
     .out-now .sub,
     .status-needs_review .sub,
     .status-unmatched .sub,

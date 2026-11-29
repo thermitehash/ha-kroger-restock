@@ -86,6 +86,16 @@ def status_line(item: ListItem, push_date: date | None = None) -> str:
                 "May already be in your Kroger cart - check and confirm "
                 "(Settings → Repairs)"
             )
+        case ItemStatus.IN_PANTRY | ItemStatus.CHECK_PANTRY | ItemStatus.LINK_PANTRY:
+            pantry = (item.tandoor or {}).get("pantry") or {}
+            text = (
+                pantry.get("text")
+                or {
+                    ItemStatus.IN_PANTRY: "In pantry",
+                    ItemStatus.CHECK_PANTRY: "Check pantry",
+                    ItemStatus.LINK_PANTRY: "Link to pantry item",
+                }[item.status]
+            )
         case ItemStatus.RECEIVED:
             text = (
                 f"Received {_date(item.received_at)}"
@@ -139,6 +149,8 @@ class KrogerRestockTodoList(KrogerRestockEntity, TodoListEntity):
         push_date = self.coordinator.next_push_date()
         for item in self.coordinator.items:
             description = status_line(item, push_date)
+            if item.tandoor and item.tandoor.get("note"):
+                description = f"{description}\nTandoor: {item.tandoor['note']}"
             if item.note:
                 description = f"{description}\n{item.note}"
             items.append(

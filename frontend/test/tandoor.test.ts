@@ -1,0 +1,226 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/index";
+import type { KrogerRestockCard, RecentItem } from "../src/card";
+import type { RestockFixDialog } from "../src/fix-dialog";
+import { decisionLine, type RestockPantryDialog } from "../src/pantry-dialog";
+
+const SENSOR = "sensor.kroger_restock_recently_scanned";
+
+function row(overrides: Partial<RecentItem>): RecentItem {
+  return {
+    item_id: "t1",
+    name: "Flour",
+    quantity: 1,
+    status: "in_pantry",
+    status_text: "In pantry (have 3 lb, need 1 lb)",
+    tandoor: {
+      note: "2 cups · Banana bread",
+      pantry: "In pantry (have 3 lb, need 1 lb)",
+      pantry_state: "in_pantry",
+      checked: "Pantry checked 14:05",
+      food: "Flour",
+    },
+    ...overrides,
+  };
+}
+
+function makeHass(items: RecentItem[], responses: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  const sent: any[] = [];
+  return {
+    sent,
+    hass: {
+      states: {
+        [SENSOR]: {
+          state: "x",
+          attributes: {
+            items,
+            needs_fix: items.filter((i) => ["needs_review", "unmatched", "link_pantry", "check_pantry"].includes(i.status)),
+            config_entry_id: "entry1",
+            todo_entity_id: "todo.kroger_restock",
+            ...extra,
+          },
+        },
+      },
+      auth: {},
+      connection: {
+        sendMessagePromise: vi.fn(async (msg: any) => {
+          sent.push(msg);
+          return { response: responses[msg.service] ?? {} };
+        }),
+      },
+    } as any,
+  };
+}
+
+async function mount(hass: any): Promise<KrogerRestockCard> {
+  const card = document.createElement("kroger-restock-card") as KrogerRestockCard;
+  card.setConfig({ type: "custom:kroger-restock-card", entity: SENSOR });
+  card.hass = hass;
+  document.body.appendChild(card);
+  await card.updateComplete;
+  return card;
+}
+
+const $ = (el: Element, sel: string) => el.shadowRoot!.querySelector(sel) as HTMLElement | null;
+const $$ = (el: Element, sel: string) => [...el.shadowRoot!.querySelectorAll(sel)] as HTMLElement[];
+const button = (el: Element, text: string) => $$(el, "button").find((b) => b.textContent!.trim() === text);
+
+function clearBody(): void {
+  while (document.body.firstChild) document.body.firstChild.remove();
+}
+
+beforeEach(clearBody);
+
+describe("Tandoor rows", () => {
+  it("show the chip, recipe note, pantry decision and when it was checked", async () => {
+    const card = await mount(makeHass([row({})]).hass);
+    const r = $(card, "li.row")!;
+    expect(r.querySelector(".chip")?.textContent).toBe("Tandoor");
+    expect(r.querySelector(".note")?.textContent).toBe("2 cups · Banana bread");
+    expect(r.querySelector(".checked")?.textContent).toBe("Pantry checked 14:05");
+    expect(r.querySelector(".sub")?.textContent).toContain("In pantry (have 3 lb, need 1 lb)");
+  });
+
+  it("in-pantry rows offer Have it and Order anyway", async () => {
+    const { hass, sent } = makeHass([row({})], { pantry_decision: { result: "have_it" } });
+    const card = await mount(hass);
+    button(card, "Have it")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ service: "pantry_decision", service_data: { item_id: "t1", decision: "have_it" } });
+    await vi.waitFor(() => expect($(card, ".line")?.textContent).toBe("Have it: Flour"));
+    button(card, "Order anyway")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].service_data.decision).toBe("order");
+  });
+
+  it("rows without Tandoor data show no chip", async () => {
+    const card = await mount(makeHass([row({ tandoor: null, status: "in_cart" })]).hass);
+    expect($(card, ".chip")).toBeNull();
+  });
+
+  it("product choice reads Choose; link and check rows open the pantry pop-up", async () => {
+    const card = await mount(
+      makeHass([
+        row({ item_id: "a", status: "needs_review", candidates: [] }),
+        row({ item_id: "b", status: "link_pantry" }),
+        row({ item_id: "c", status: "check_pantry" }),
+      ]).hass,
+    );
+    expect(button(card, "Choose")).toBeDefined();
+    button(card, "Link")!.click();
+    const link = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    expect(link.mode).toBe("link");
+    link.close();
+    button(card, "Check")!.click();
+    expect((document.querySelector("kroger-restock-pantry") as RestockPantryDialog).mode).toBe("check");
+  });
+
+  it("shows Tandoor and Grocy status lines", async () => {
+    const connections = {
+      tandoor: { configured: true, last_import: "2026-11-29T20:05:00Z", last_counts: { imported: 3, in_pantry: 1, ordered: 1, waiting: 1 } },
+      grocy: { configured: true, error: "cannot_connect" },
+    };
+    const card = await mount(makeHass([row({})], {}, { connections }).hass);
+    const lines = $$(card, ".conn").map((l) => l.textContent!.replace(/\s+/g, " ").trim());
+    expect(lines[0]).toMatch(/^Tandoor: imported .* · 3 new, 1 in pantry, 1 ordered, 1 waiting$/);
+    expect(lines[1]).toBe("Pantry: Grocy didn't answer (cannot_connect)");
+  });
+
+  it("the Fix walk-through opens the pantry pop-up for pantry decisions", async () => {
+    const { hass } = makeHass([row({ item_id: "b", status: "link_pantry" }), row({ item_id: "c", status: "check_pantry" })]);
+    const card = await mount(hass);
+    ($(card, "button.fixall") as HTMLButtonElement).click();
+    const dialog = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    expect(dialog.mode).toBe("link");
+    expect(dialog.progress).toEqual({ index: 1, total: 2 });
+  });
+});
+
+describe("pantry pop-up", () => {
+  async function open(mode: "link" | "check", responses: Record<string, any> = {}) {
+    const calls: any[] = [];
+    const done: any[] = [];
+    const dialog = document.createElement("kroger-restock-pantry") as RestockPantryDialog;
+    dialog.item = row({ status: mode === "link" ? "link_pantry" : "check_pantry" });
+    dialog.mode = mode;
+    dialog.callService = vi.fn(async (service: string, data: Record<string, unknown>) => {
+      calls.push({ service, data });
+      return responses[service] ?? {};
+    });
+    dialog.onDone = (r) => done.push(r);
+    document.body.appendChild(dialog);
+    await dialog.updateComplete;
+    return { dialog, calls, done };
+  }
+
+  it("check: Order, Have it and Skip item", async () => {
+    for (const [label, decision] of [
+      ["Order", "order"],
+      ["Have it", "have_it"],
+      ["Skip item", "skip"],
+    ]) {
+      const { dialog, calls, done } = await open("check", { pantry_decision: { result: "ordered" } });
+      expect(dialog.shadowRoot!.querySelector(".pantry")?.textContent).toContain("Pantry checked 14:05");
+      button(dialog, label)!.click();
+      await vi.waitFor(() => expect(done).toHaveLength(1));
+      expect(calls[0]).toEqual({ service: "pantry_decision", data: { item_id: "t1", decision } });
+      expect(document.querySelector("kroger-restock-pantry")).toBeNull();
+    }
+  });
+
+  it("link: searches the pantry by food name and links the pick", async () => {
+    const { dialog, calls, done } = await open("link", {
+      search_pantry: { products: [{ id: 10, name: "AP Flour", stock_unit: "Pound" }] },
+      link_pantry: { result: "in_pantry" },
+    });
+    await vi.waitFor(() => expect(dialog.shadowRoot!.querySelectorAll("button.match")).toHaveLength(1));
+    expect(calls[0]).toEqual({ service: "search_pantry", data: { query: "Flour" } });
+    (dialog.shadowRoot!.querySelector("button.match") as HTMLElement).click();
+    await vi.waitFor(() => expect(done).toHaveLength(1));
+    expect(calls[1]).toEqual({ service: "link_pantry", data: { item_id: "t1", grocy_product_id: 10 } });
+  });
+
+  it("decisionLine describes results", () => {
+    expect(decisionLine({ result: "skipped" }, "Flour").text).toBe("Skipped: Flour");
+    expect(decisionLine({ result: "waiting" }, "Flour").tone).toBe("warning");
+  });
+});
+
+describe("Choose product with a recommendation", () => {
+  it("preselects the recommended one, shows why, and one tap confirms", async () => {
+    const candidates = [
+      { product_id: "102", name: "Gold Medal Flour", reason: "Bought 4× · last Oct 12", recommended: true, in_stock: true, price: 3.49, aisle: "Aisle 9", image_url: null },
+      { product_id: "101", name: "Kroger Flour", reason: "", recommended: false, in_stock: true, price: 2.99, aisle: "Aisle 9", image_url: null },
+      { product_id: "104", name: "Bob's Flour", reason: "Bought 6×", recommended: false, in_stock: false, price: 5.99, aisle: "Aisle 9", image_url: null },
+    ];
+    const { hass, sent } = makeHass([row({ status: "needs_review", candidates })], {
+      resolve_item: { result: "in_cart", name: "Gold Medal Flour", pushed: true },
+    });
+    const card = await mount(hass);
+    button(card, "Choose")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    const rows = [...dialog.shadowRoot!.querySelectorAll("button.match")] as HTMLElement[];
+    expect(rows[0].querySelector(".badge")?.textContent).toBe("Recommended");
+    expect(rows[0].querySelector(".reason")?.textContent).toBe("Bought 4× · last Oct 12");
+    expect(rows[2].classList.contains("unavailable")).toBe(true);
+    const use = dialog.shadowRoot!.querySelector("button.use") as HTMLElement;
+    expect(use.textContent!.trim()).toBe("Use Gold Medal Flour");
+    use.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].service_data).toMatchObject({ item_id: "t1", product_id: "102" });
+  });
+
+  it("no history: nothing preselected", async () => {
+    const candidates = [
+      { product_id: "101", name: "Kroger Flour", reason: "", recommended: false, price: 2.99, aisle: null, image_url: null },
+      { product_id: "102", name: "Gold Medal Flour", reason: "", recommended: false, price: 3.49, aisle: null, image_url: null },
+    ];
+    const card = await mount(makeHass([row({ status: "needs_review", candidates })]).hass);
+    button(card, "Choose")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector("button.use")).toBeNull();
+    expect(dialog.shadowRoot!.querySelector(".badge")).toBeNull();
+  });
+});

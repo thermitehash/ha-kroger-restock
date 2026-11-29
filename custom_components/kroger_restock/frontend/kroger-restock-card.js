@@ -1,24 +1,24 @@
-var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Q=Symbol(),le=new WeakMap,E=class{constructor(t,e,s){if(this._$cssResult$=!0,s!==Q)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=e}get styleSheet(){let t=this.o,e=this.t;if(z&&t===void 0){let s=e!==void 0&&e.length===1;s&&(t=le.get(e)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),s&&le.set(e,t))}return t}toString(){return this.cssText}},de=r=>new E(typeof r=="string"?r:r+"",void 0,Q),x=(r,...t)=>{let e=r.length===1?r[0]:t.reduce((s,i,n)=>s+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+r[n+1],r[0]);return new E(e,r,Q)},he=(r,t)=>{if(z)r.adoptedStyleSheets=t.map(e=>e instanceof CSSStyleSheet?e:e.styleSheet);else for(let e of t){let s=document.createElement("style"),i=B.litNonce;i!==void 0&&s.setAttribute("nonce",i),s.textContent=e.cssText,r.appendChild(s)}},J=z?r=>r:r=>r instanceof CSSStyleSheet?(t=>{let e="";for(let s of t.cssRules)e+=s.cssText;return de(e)})(r):r;var{is:Le,defineProperty:Ie,getOwnPropertyDescriptor:Oe,getOwnPropertyNames:Ne,getOwnPropertySymbols:De,getPrototypeOf:Ue}=Object,j=globalThis,ue=j.trustedTypes,qe=ue?ue.emptyScript:"",He=j.reactiveElementPolyfillSupport,R=(r,t)=>r,Y={toAttribute(r,t){switch(t){case Boolean:r=r?qe:null;break;case Object:case Array:r=r==null?r:JSON.stringify(r)}return r},fromAttribute(r,t){let e=r;switch(t){case Boolean:e=r!==null;break;case Number:e=r===null?null:Number(r);break;case Object:case Array:try{e=JSON.parse(r)}catch{e=null}}return e}},me=(r,t)=>!Le(r,t),pe={attribute:!0,type:String,converter:Y,reflect:!1,useDefault:!1,hasChanged:me};Symbol.metadata??=Symbol("metadata"),j.litPropertyMetadata??=new WeakMap;var v=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,e=pe){if(e.state&&(e.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((e=Object.create(e)).wrapped=!0),this.elementProperties.set(t,e),!e.noAccessor){let s=Symbol(),i=this.getPropertyDescriptor(t,s,e);i!==void 0&&Ie(this.prototype,t,i)}}static getPropertyDescriptor(t,e,s){let{get:i,set:n}=Oe(this.prototype,t)??{get(){return this[e]},set(o){this[e]=o}};return{get:i,set(o){let d=i?.call(this);n?.call(this,o),this.requestUpdate(t,d,s)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??pe}static _$Ei(){if(this.hasOwnProperty(R("elementProperties")))return;let t=Ue(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(R("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(R("properties"))){let e=this.properties,s=[...Ne(e),...De(e)];for(let i of s)this.createProperty(i,e[i])}let t=this[Symbol.metadata];if(t!==null){let e=litPropertyMetadata.get(t);if(e!==void 0)for(let[s,i]of e)this.elementProperties.set(s,i)}this._$Eh=new Map;for(let[e,s]of this.elementProperties){let i=this._$Eu(e,s);i!==void 0&&this._$Eh.set(i,e)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){let e=[];if(Array.isArray(t)){let s=new Set(t.flat(1/0).reverse());for(let i of s)e.unshift(J(i))}else t!==void 0&&e.push(J(t));return e}static _$Eu(t,e){let s=e.attribute;return s===!1?void 0:typeof s=="string"?s:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){let t=new Map,e=this.constructor.elementProperties;for(let s of e.keys())this.hasOwnProperty(s)&&(t.set(s,this[s]),delete this[s]);t.size>0&&(this._$Ep=t)}createRenderRoot(){let t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return he(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,e,s){this._$AK(t,s)}_$ET(t,e){let s=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,s);if(i!==void 0&&s.reflect===!0){let n=(s.converter?.toAttribute!==void 0?s.converter:Y).toAttribute(e,s.type);this._$Em=t,n==null?this.removeAttribute(i):this.setAttribute(i,n),this._$Em=null}}_$AK(t,e){let s=this.constructor,i=s._$Eh.get(t);if(i!==void 0&&this._$Em!==i){let n=s.getPropertyOptions(i),o=typeof n.converter=="function"?{fromAttribute:n.converter}:n.converter?.fromAttribute!==void 0?n.converter:Y;this._$Em=i;let d=o.fromAttribute(e,n.type);this[i]=d??this._$Ej?.get(i)??d,this._$Em=null}}requestUpdate(t,e,s,i=!1,n){if(t!==void 0){let o=this.constructor;if(i===!1&&(n=this[t]),s??=o.getPropertyOptions(t),!((s.hasChanged??me)(n,e)||s.useDefault&&s.reflect&&n===this._$Ej?.get(t)&&!this.hasAttribute(o._$Eu(t,s))))return;this.C(t,e,s)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,e,{useDefault:s,reflect:i,wrapped:n},o){s&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,o??e??this[t]),n!==!0||o!==void 0)||(this._$AL.has(t)||(this.hasUpdated||s||(e=void 0),this._$AL.set(t,e)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(e){Promise.reject(e)}let t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[i,n]of this._$Ep)this[i]=n;this._$Ep=void 0}let s=this.constructor.elementProperties;if(s.size>0)for(let[i,n]of s){let{wrapped:o}=n,d=this[i];o!==!0||this._$AL.has(i)||d===void 0||this.C(i,void 0,n,d)}}let t=!1,e=this._$AL;try{t=this.shouldUpdate(e),t?(this.willUpdate(e),this._$EO?.forEach(s=>s.hostUpdate?.()),this.update(e)):this._$EM()}catch(s){throw t=!1,this._$EM(),s}t&&this._$AE(e)}willUpdate(t){}_$AE(t){this._$EO?.forEach(e=>e.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(e=>this._$ET(e,this[e])),this._$EM()}updated(t){}firstUpdated(t){}};v.elementStyles=[],v.shadowRootOptions={mode:"open"},v[R("elementProperties")]=new Map,v[R("finalized")]=new Map,He?.({ReactiveElement:v}),(j.reactiveElementVersions??=[]).push("2.1.2");var ie=globalThis,fe=r=>r,F=ie.trustedTypes,ge=F?F.createPolicy("lit-html",{createHTML:r=>r}):void 0,$e="$lit$",y=`lit$${Math.random().toFixed(9).slice(2)}$`,we="?"+y,Be=`<${we}>`,w=document,M=()=>w.createComment(""),T=r=>r===null||typeof r!="object"&&typeof r!="function",re=Array.isArray,ze=r=>re(r)||typeof r?.[Symbol.iterator]=="function",G=`[ 	
-\f\r]`,P=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,ve=/-->/g,be=/>/g,_=RegExp(`>|${G}(?:([^\\s"'>=/]+)(${G}*=${G}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`,"g"),ye=/'/g,xe=/"/g,Se=/^(?:script|style|textarea|title)$/i,ne=r=>(t,...e)=>({_$litType$:r,strings:t,values:e}),c=ne(1),ct=ne(2),lt=ne(3),S=Symbol.for("lit-noChange"),a=Symbol.for("lit-nothing"),_e=new WeakMap,$=w.createTreeWalker(w,129);function Ae(r,t){if(!re(r)||!r.hasOwnProperty("raw"))throw Error("invalid template strings array");return ge!==void 0?ge.createHTML(t):t}var je=(r,t)=>{let e=r.length-1,s=[],i,n=t===2?"<svg>":t===3?"<math>":"",o=P;for(let d=0;d<e;d++){let l=r[d],h,p,u=-1,g=0;for(;g<l.length&&(o.lastIndex=g,p=o.exec(l),p!==null);)g=o.lastIndex,o===P?p[1]==="!--"?o=ve:p[1]!==void 0?o=be:p[2]!==void 0?(Se.test(p[2])&&(i=RegExp("</"+p[2],"g")),o=_):p[3]!==void 0&&(o=_):o===_?p[0]===">"?(o=i??P,u=-1):p[1]===void 0?u=-2:(u=o.lastIndex-p[2].length,h=p[1],o=p[3]===void 0?_:p[3]==='"'?xe:ye):o===xe||o===ye?o=_:o===ve||o===be?o=P:(o=_,i=void 0);let b=o===_&&r[d+1].startsWith("/>")?" ":"";n+=o===P?l+Be:u>=0?(s.push(h),l.slice(0,u)+$e+l.slice(u)+y+b):l+y+(u===-2?d:b)}return[Ae(r,n+(r[e]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),s]},L=class r{constructor({strings:t,_$litType$:e},s){let i;this.parts=[];let n=0,o=0,d=t.length-1,l=this.parts,[h,p]=je(t,e);if(this.el=r.createElement(h,s),$.currentNode=this.el.content,e===2||e===3){let u=this.el.content.firstChild;u.replaceWith(...u.childNodes)}for(;(i=$.nextNode())!==null&&l.length<d;){if(i.nodeType===1){if(i.hasAttributes())for(let u of i.getAttributeNames())if(u.endsWith($e)){let g=p[o++],b=i.getAttribute(u).split(y),H=/([.?@])?(.*)/.exec(g);l.push({type:1,index:n,name:H[2],strings:b,ctor:H[1]==="."?Z:H[1]==="?"?ee:H[1]==="@"?te:k}),i.removeAttribute(u)}else u.startsWith(y)&&(l.push({type:6,index:n}),i.removeAttribute(u));if(Se.test(i.tagName)){let u=i.textContent.split(y),g=u.length-1;if(g>0){i.textContent=F?F.emptyScript:"";for(let b=0;b<g;b++)i.append(u[b],M()),$.nextNode(),l.push({type:2,index:++n});i.append(u[g],M())}}}else if(i.nodeType===8)if(i.data===we)l.push({type:2,index:n});else{let u=-1;for(;(u=i.data.indexOf(y,u+1))!==-1;)l.push({type:7,index:n}),u+=y.length-1}n++}}static createElement(t,e){let s=w.createElement("template");return s.innerHTML=t,s}};function A(r,t,e=r,s){if(t===S)return t;let i=s!==void 0?e._$Co?.[s]:e._$Cl,n=T(t)?void 0:t._$litDirective$;return i?.constructor!==n&&(i?._$AO?.(!1),n===void 0?i=void 0:(i=new n(r),i._$AT(r,e,s)),s!==void 0?(e._$Co??=[])[s]=i:e._$Cl=i),i!==void 0&&(t=A(r,i._$AS(r,t.values),i,s)),t}var X=class{constructor(t,e){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=e}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){let{el:{content:e},parts:s}=this._$AD,i=(t?.creationScope??w).importNode(e,!0);$.currentNode=i;let n=$.nextNode(),o=0,d=0,l=s[0];for(;l!==void 0;){if(o===l.index){let h;l.type===2?h=new I(n,n.nextSibling,this,t):l.type===1?h=new l.ctor(n,l.name,l.strings,this,t):l.type===6&&(h=new se(n,this,t)),this._$AV.push(h),l=s[++d]}o!==l?.index&&(n=$.nextNode(),o++)}return $.currentNode=w,i}p(t){let e=0;for(let s of this._$AV)s!==void 0&&(s.strings!==void 0?(s._$AI(t,s,e),e+=s.strings.length-2):s._$AI(t[e])),e++}},I=class r{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,e,s,i){this.type=2,this._$AH=a,this._$AN=void 0,this._$AA=t,this._$AB=e,this._$AM=s,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode,e=this._$AM;return e!==void 0&&t?.nodeType===11&&(t=e.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,e=this){t=A(this,t,e),T(t)?t===a||t==null||t===""?(this._$AH!==a&&this._$AR(),this._$AH=a):t!==this._$AH&&t!==S&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):ze(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==a&&T(this._$AH)?this._$AA.nextSibling.data=t:this.T(w.createTextNode(t)),this._$AH=t}$(t){let{values:e,_$litType$:s}=t,i=typeof s=="number"?this._$AC(t):(s.el===void 0&&(s.el=L.createElement(Ae(s.h,s.h[0]),this.options)),s);if(this._$AH?._$AD===i)this._$AH.p(e);else{let n=new X(i,this),o=n.u(this.options);n.p(e),this.T(o),this._$AH=n}}_$AC(t){let e=_e.get(t.strings);return e===void 0&&_e.set(t.strings,e=new L(t)),e}k(t){re(this._$AH)||(this._$AH=[],this._$AR());let e=this._$AH,s,i=0;for(let n of t)i===e.length?e.push(s=new r(this.O(M()),this.O(M()),this,this.options)):s=e[i],s._$AI(n),i++;i<e.length&&(this._$AR(s&&s._$AB.nextSibling,i),e.length=i)}_$AR(t=this._$AA.nextSibling,e){for(this._$AP?.(!1,!0,e);t!==this._$AB;){let s=fe(t).nextSibling;fe(t).remove(),t=s}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}},k=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,e,s,i,n){this.type=1,this._$AH=a,this._$AN=void 0,this.element=t,this.name=e,this._$AM=i,this.options=n,s.length>2||s[0]!==""||s[1]!==""?(this._$AH=Array(s.length-1).fill(new String),this.strings=s):this._$AH=a}_$AI(t,e=this,s,i){let n=this.strings,o=!1;if(n===void 0)t=A(this,t,e,0),o=!T(t)||t!==this._$AH&&t!==S,o&&(this._$AH=t);else{let d=t,l,h;for(t=n[0],l=0;l<n.length-1;l++)h=A(this,d[s+l],e,l),h===S&&(h=this._$AH[l]),o||=!T(h)||h!==this._$AH[l],h===a?t=a:t!==a&&(t+=(h??"")+n[l+1]),this._$AH[l]=h}o&&!i&&this.j(t)}j(t){t===a?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}},Z=class extends k{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===a?void 0:t}},ee=class extends k{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==a)}},te=class extends k{constructor(t,e,s,i,n){super(t,e,s,i,n),this.type=5}_$AI(t,e=this){if((t=A(this,t,e,0)??a)===S)return;let s=this._$AH,i=t===a&&s!==a||t.capture!==s.capture||t.once!==s.once||t.passive!==s.passive,n=t!==a&&(s===a||i);i&&this.element.removeEventListener(this.name,this,s),n&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}},se=class{constructor(t,e,s){this.element=t,this.type=6,this._$AN=void 0,this._$AM=e,this.options=s}get _$AU(){return this._$AM._$AU}_$AI(t){A(this,t)}};var Fe=ie.litHtmlPolyfillSupport;Fe?.(L,I),(ie.litHtmlVersions??=[]).push("3.3.3");var ke=(r,t,e)=>{let s=e?.renderBefore??t,i=s._$litPart$;if(i===void 0){let n=e?.renderBefore??null;s._$litPart$=i=new I(t.insertBefore(M(),n),n,void 0,e??{})}return i._$AI(r),i};var oe=globalThis,m=class extends v{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){let e=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=ke(e,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return S}};m._$litElement$=!0,m.finalized=!0,oe.litElementHydrateSupport?.({LitElement:m});var Ve=oe.litElementPolyfillSupport;Ve?.({LitElement:m});(oe.litElementVersions??=[]).push("4.2.2");var ae=["ean_13","ean_8","upc_a","upc_e"];async function Ce(r){let t=globalThis.BarcodeDetector;if(t?.getSupportedFormats)try{let s=await t.getSupportedFormats();if(ae.every(i=>s.includes(i)))return new t({formats:[...ae]})}catch{}let e=await import("./chunks/ponyfill-H3WXH5GU.js");return e.prepareZXingModule({overrides:{locateFile:(s,i)=>s.endsWith(".wasm")?r:i+s}}),new e.BarcodeDetector({formats:[...ae]})}var We=200,Ke=3e3,O=class extends m{constructor(){super(...arguments);this.wasmUrl="";this.error="";this.cameras=[];this.cameraId="";this.busy=!1;this.lastCode="";this.lastAt=0}connectedCallback(){super.connectedCallback(),this.start()}disconnectedCallback(){super.disconnectedCallback(),this.stop()}async start(e){if(this.stopStream(),this.error="",!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){this.error="The camera needs a secure (https) connection, for example Home Assistant Cloud. Type the barcode instead.";return}try{this.stream=await navigator.mediaDevices.getUserMedia({audio:!1,video:e?{deviceId:{exact:e}}:{facingMode:{ideal:"environment"},width:{ideal:1280}}})}catch(n){this.error=`Can't open the camera: ${n.message||n}. Check the camera permission.`;return}await this.updateComplete;let s=this.renderRoot.querySelector("video");if(!s)return;s.srcObject=this.stream,await s.play().catch(()=>{});let i=this.stream.getVideoTracks()[0];this.cameraId=i?.getSettings().deviceId??"";try{let n=await navigator.mediaDevices.enumerateDevices();this.cameras=n.filter(o=>o.kind==="videoinput")}catch{this.cameras=[]}try{this.detector??=await Ce(this.wasmUrl)}catch(n){this.error=`Barcode reader failed to load: ${n.message||n}`;return}this.timer=window.setInterval(()=>{this.tick(s)},We)}async tick(e){if(!(this.busy||!this.detector||e.readyState<2)){this.busy=!0;try{let i=(await this.detector.detect(e))[0]?.rawValue,n=Date.now();i&&(i!==this.lastCode||n-this.lastAt>Ke)&&(this.lastCode=i,this.lastAt=n,navigator.vibrate?.(60),this.onCode?.(i))}catch{}finally{this.busy=!1}}}stopStream(){this.timer!==void 0&&window.clearInterval(this.timer),this.timer=void 0,this.stream?.getTracks().forEach(e=>e.stop()),this.stream=void 0}stop(){this.stopStream()}close(){this.stop(),this.onClose?.()}render(){return c`
+var B=globalThis,j=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Y=Symbol(),pe=new WeakMap,E=class{constructor(t,e,r){if(this._$cssResult$=!0,r!==Y)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=e}get styleSheet(){let t=this.o,e=this.t;if(j&&t===void 0){let r=e!==void 0&&e.length===1;r&&(t=pe.get(e)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),r&&pe.set(e,t))}return t}toString(){return this.cssText}},ue=i=>new E(typeof i=="string"?i:i+"",void 0,Y),b=(i,...t)=>{let e=i.length===1?i[0]:t.reduce((r,s,n)=>r+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(s)+i[n+1],i[0]);return new E(e,i,Y)},me=(i,t)=>{if(j)i.adoptedStyleSheets=t.map(e=>e instanceof CSSStyleSheet?e:e.styleSheet);else for(let e of t){let r=document.createElement("style"),s=B.litNonce;s!==void 0&&r.setAttribute("nonce",s),r.textContent=e.cssText,i.appendChild(r)}},J=j?i=>i:i=>i instanceof CSSStyleSheet?(t=>{let e="";for(let r of t.cssRules)e+=r.cssText;return ue(e)})(i):i;var{is:De,defineProperty:Ne,getOwnPropertyDescriptor:qe,getOwnPropertyNames:He,getOwnPropertySymbols:Ue,getPrototypeOf:ze}=Object,F=globalThis,fe=F.trustedTypes,Be=fe?fe.emptyScript:"",je=F.reactiveElementPolyfillSupport,R=(i,t)=>i,X={toAttribute(i,t){switch(t){case Boolean:i=i?Be:null;break;case Object:case Array:i=i==null?i:JSON.stringify(i)}return i},fromAttribute(i,t){let e=i;switch(t){case Boolean:e=i!==null;break;case Number:e=i===null?null:Number(i);break;case Object:case Array:try{e=JSON.parse(i)}catch{e=null}}return e}},be=(i,t)=>!De(i,t),ge={attribute:!0,type:String,converter:X,reflect:!1,useDefault:!1,hasChanged:be};Symbol.metadata??=Symbol("metadata"),F.litPropertyMetadata??=new WeakMap;var v=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,e=ge){if(e.state&&(e.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((e=Object.create(e)).wrapped=!0),this.elementProperties.set(t,e),!e.noAccessor){let r=Symbol(),s=this.getPropertyDescriptor(t,r,e);s!==void 0&&Ne(this.prototype,t,s)}}static getPropertyDescriptor(t,e,r){let{get:s,set:n}=qe(this.prototype,t)??{get(){return this[e]},set(o){this[e]=o}};return{get:s,set(o){let h=s?.call(this);n?.call(this,o),this.requestUpdate(t,h,r)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??ge}static _$Ei(){if(this.hasOwnProperty(R("elementProperties")))return;let t=ze(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(R("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(R("properties"))){let e=this.properties,r=[...He(e),...Ue(e)];for(let s of r)this.createProperty(s,e[s])}let t=this[Symbol.metadata];if(t!==null){let e=litPropertyMetadata.get(t);if(e!==void 0)for(let[r,s]of e)this.elementProperties.set(r,s)}this._$Eh=new Map;for(let[e,r]of this.elementProperties){let s=this._$Eu(e,r);s!==void 0&&this._$Eh.set(s,e)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){let e=[];if(Array.isArray(t)){let r=new Set(t.flat(1/0).reverse());for(let s of r)e.unshift(J(s))}else t!==void 0&&e.push(J(t));return e}static _$Eu(t,e){let r=e.attribute;return r===!1?void 0:typeof r=="string"?r:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){let t=new Map,e=this.constructor.elementProperties;for(let r of e.keys())this.hasOwnProperty(r)&&(t.set(r,this[r]),delete this[r]);t.size>0&&(this._$Ep=t)}createRenderRoot(){let t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return me(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,e,r){this._$AK(t,r)}_$ET(t,e){let r=this.constructor.elementProperties.get(t),s=this.constructor._$Eu(t,r);if(s!==void 0&&r.reflect===!0){let n=(r.converter?.toAttribute!==void 0?r.converter:X).toAttribute(e,r.type);this._$Em=t,n==null?this.removeAttribute(s):this.setAttribute(s,n),this._$Em=null}}_$AK(t,e){let r=this.constructor,s=r._$Eh.get(t);if(s!==void 0&&this._$Em!==s){let n=r.getPropertyOptions(s),o=typeof n.converter=="function"?{fromAttribute:n.converter}:n.converter?.fromAttribute!==void 0?n.converter:X;this._$Em=s;let h=o.fromAttribute(e,n.type);this[s]=h??this._$Ej?.get(s)??h,this._$Em=null}}requestUpdate(t,e,r,s=!1,n){if(t!==void 0){let o=this.constructor;if(s===!1&&(n=this[t]),r??=o.getPropertyOptions(t),!((r.hasChanged??be)(n,e)||r.useDefault&&r.reflect&&n===this._$Ej?.get(t)&&!this.hasAttribute(o._$Eu(t,r))))return;this.C(t,e,r)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,e,{useDefault:r,reflect:s,wrapped:n},o){r&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,o??e??this[t]),n!==!0||o!==void 0)||(this._$AL.has(t)||(this.hasUpdated||r||(e=void 0),this._$AL.set(t,e)),s===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(e){Promise.reject(e)}let t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[s,n]of this._$Ep)this[s]=n;this._$Ep=void 0}let r=this.constructor.elementProperties;if(r.size>0)for(let[s,n]of r){let{wrapped:o}=n,h=this[s];o!==!0||this._$AL.has(s)||h===void 0||this.C(s,void 0,n,h)}}let t=!1,e=this._$AL;try{t=this.shouldUpdate(e),t?(this.willUpdate(e),this._$EO?.forEach(r=>r.hostUpdate?.()),this.update(e)):this._$EM()}catch(r){throw t=!1,this._$EM(),r}t&&this._$AE(e)}willUpdate(t){}_$AE(t){this._$EO?.forEach(e=>e.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(e=>this._$ET(e,this[e])),this._$EM()}updated(t){}firstUpdated(t){}};v.elementStyles=[],v.shadowRootOptions={mode:"open"},v[R("elementProperties")]=new Map,v[R("finalized")]=new Map,je?.({ReactiveElement:v}),(F.reactiveElementVersions??=[]).push("2.1.2");var ne=globalThis,ve=i=>i,V=ne.trustedTypes,ye=V?V.createPolicy("lit-html",{createHTML:i=>i}):void 0,Se="$lit$",x=`lit$${Math.random().toFixed(9).slice(2)}$`,Ce="?"+x,Fe=`<${Ce}>`,w=document,T=()=>w.createComment(""),M=i=>i===null||typeof i!="object"&&typeof i!="function",oe=Array.isArray,Ve=i=>oe(i)||typeof i?.[Symbol.iterator]=="function",Z=`[ 	
+\f\r]`,P=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,xe=/-->/g,$e=/>/g,$=RegExp(`>|${Z}(?:([^\\s"'>=/]+)(${Z}*=${Z}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),_e=/'/g,we=/"/g,Ae=/^(?:script|style|textarea|title)$/i,ae=i=>(t,...e)=>({_$litType$:i,strings:t,values:e}),a=ae(1),ht=ae(2),pt=ae(3),k=Symbol.for("lit-noChange"),c=Symbol.for("lit-nothing"),ke=new WeakMap,_=w.createTreeWalker(w,129);function Ee(i,t){if(!oe(i)||!i.hasOwnProperty("raw"))throw Error("invalid template strings array");return ye!==void 0?ye.createHTML(t):t}var Ke=(i,t)=>{let e=i.length-1,r=[],s,n=t===2?"<svg>":t===3?"<math>":"",o=P;for(let h=0;h<e;h++){let d=i[h],u,p,l=-1,g=0;for(;g<d.length&&(o.lastIndex=g,p=o.exec(d),p!==null);)g=o.lastIndex,o===P?p[1]==="!--"?o=xe:p[1]!==void 0?o=$e:p[2]!==void 0?(Ae.test(p[2])&&(s=RegExp("</"+p[2],"g")),o=$):p[3]!==void 0&&(o=$):o===$?p[0]===">"?(o=s??P,l=-1):p[1]===void 0?l=-2:(l=o.lastIndex-p[2].length,u=p[1],o=p[3]===void 0?$:p[3]==='"'?we:_e):o===we||o===_e?o=$:o===xe||o===$e?o=P:(o=$,s=void 0);let y=o===$&&i[h+1].startsWith("/>")?" ":"";n+=o===P?d+Fe:l>=0?(r.push(u),d.slice(0,l)+Se+d.slice(l)+x+y):d+x+(l===-2?h:y)}return[Ee(i,n+(i[e]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),r]},L=class i{constructor({strings:t,_$litType$:e},r){let s;this.parts=[];let n=0,o=0,h=t.length-1,d=this.parts,[u,p]=Ke(t,e);if(this.el=i.createElement(u,r),_.currentNode=this.el.content,e===2||e===3){let l=this.el.content.firstChild;l.replaceWith(...l.childNodes)}for(;(s=_.nextNode())!==null&&d.length<h;){if(s.nodeType===1){if(s.hasAttributes())for(let l of s.getAttributeNames())if(l.endsWith(Se)){let g=p[o++],y=s.getAttribute(l).split(x),z=/([.?@])?(.*)/.exec(g);d.push({type:1,index:n,name:z[2],strings:y,ctor:z[1]==="."?te:z[1]==="?"?re:z[1]==="@"?se:C}),s.removeAttribute(l)}else l.startsWith(x)&&(d.push({type:6,index:n}),s.removeAttribute(l));if(Ae.test(s.tagName)){let l=s.textContent.split(x),g=l.length-1;if(g>0){s.textContent=V?V.emptyScript:"";for(let y=0;y<g;y++)s.append(l[y],T()),_.nextNode(),d.push({type:2,index:++n});s.append(l[g],T())}}}else if(s.nodeType===8)if(s.data===Ce)d.push({type:2,index:n});else{let l=-1;for(;(l=s.data.indexOf(x,l+1))!==-1;)d.push({type:7,index:n}),l+=x.length-1}n++}}static createElement(t,e){let r=w.createElement("template");return r.innerHTML=t,r}};function S(i,t,e=i,r){if(t===k)return t;let s=r!==void 0?e._$Co?.[r]:e._$Cl,n=M(t)?void 0:t._$litDirective$;return s?.constructor!==n&&(s?._$AO?.(!1),n===void 0?s=void 0:(s=new n(i),s._$AT(i,e,r)),r!==void 0?(e._$Co??=[])[r]=s:e._$Cl=s),s!==void 0&&(t=S(i,s._$AS(i,t.values),s,r)),t}var ee=class{constructor(t,e){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=e}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){let{el:{content:e},parts:r}=this._$AD,s=(t?.creationScope??w).importNode(e,!0);_.currentNode=s;let n=_.nextNode(),o=0,h=0,d=r[0];for(;d!==void 0;){if(o===d.index){let u;d.type===2?u=new I(n,n.nextSibling,this,t):d.type===1?u=new d.ctor(n,d.name,d.strings,this,t):d.type===6&&(u=new ie(n,this,t)),this._$AV.push(u),d=r[++h]}o!==d?.index&&(n=_.nextNode(),o++)}return _.currentNode=w,s}p(t){let e=0;for(let r of this._$AV)r!==void 0&&(r.strings!==void 0?(r._$AI(t,r,e),e+=r.strings.length-2):r._$AI(t[e])),e++}},I=class i{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,e,r,s){this.type=2,this._$AH=c,this._$AN=void 0,this._$AA=t,this._$AB=e,this._$AM=r,this.options=s,this._$Cv=s?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode,e=this._$AM;return e!==void 0&&t?.nodeType===11&&(t=e.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,e=this){t=S(this,t,e),M(t)?t===c||t==null||t===""?(this._$AH!==c&&this._$AR(),this._$AH=c):t!==this._$AH&&t!==k&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):Ve(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==c&&M(this._$AH)?this._$AA.nextSibling.data=t:this.T(w.createTextNode(t)),this._$AH=t}$(t){let{values:e,_$litType$:r}=t,s=typeof r=="number"?this._$AC(t):(r.el===void 0&&(r.el=L.createElement(Ee(r.h,r.h[0]),this.options)),r);if(this._$AH?._$AD===s)this._$AH.p(e);else{let n=new ee(s,this),o=n.u(this.options);n.p(e),this.T(o),this._$AH=n}}_$AC(t){let e=ke.get(t.strings);return e===void 0&&ke.set(t.strings,e=new L(t)),e}k(t){oe(this._$AH)||(this._$AH=[],this._$AR());let e=this._$AH,r,s=0;for(let n of t)s===e.length?e.push(r=new i(this.O(T()),this.O(T()),this,this.options)):r=e[s],r._$AI(n),s++;s<e.length&&(this._$AR(r&&r._$AB.nextSibling,s),e.length=s)}_$AR(t=this._$AA.nextSibling,e){for(this._$AP?.(!1,!0,e);t!==this._$AB;){let r=ve(t).nextSibling;ve(t).remove(),t=r}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}},C=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,e,r,s,n){this.type=1,this._$AH=c,this._$AN=void 0,this.element=t,this.name=e,this._$AM=s,this.options=n,r.length>2||r[0]!==""||r[1]!==""?(this._$AH=Array(r.length-1).fill(new String),this.strings=r):this._$AH=c}_$AI(t,e=this,r,s){let n=this.strings,o=!1;if(n===void 0)t=S(this,t,e,0),o=!M(t)||t!==this._$AH&&t!==k,o&&(this._$AH=t);else{let h=t,d,u;for(t=n[0],d=0;d<n.length-1;d++)u=S(this,h[r+d],e,d),u===k&&(u=this._$AH[d]),o||=!M(u)||u!==this._$AH[d],u===c?t=c:t!==c&&(t+=(u??"")+n[d+1]),this._$AH[d]=u}o&&!s&&this.j(t)}j(t){t===c?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}},te=class extends C{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===c?void 0:t}},re=class extends C{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==c)}},se=class extends C{constructor(t,e,r,s,n){super(t,e,r,s,n),this.type=5}_$AI(t,e=this){if((t=S(this,t,e,0)??c)===k)return;let r=this._$AH,s=t===c&&r!==c||t.capture!==r.capture||t.once!==r.once||t.passive!==r.passive,n=t!==c&&(r===c||s);s&&this.element.removeEventListener(this.name,this,r),n&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}},ie=class{constructor(t,e,r){this.element=t,this.type=6,this._$AN=void 0,this._$AM=e,this.options=r}get _$AU(){return this._$AM._$AU}_$AI(t){S(this,t)}};var We=ne.litHtmlPolyfillSupport;We?.(L,I),(ne.litHtmlVersions??=[]).push("3.3.3");var Re=(i,t,e)=>{let r=e?.renderBefore??t,s=r._$litPart$;if(s===void 0){let n=e?.renderBefore??null;r._$litPart$=s=new I(t.insertBefore(T(),n),n,void 0,e??{})}return s._$AI(i),s};var ce=globalThis,m=class extends v{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){let e=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Re(e,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return k}};m._$litElement$=!0,m.finalized=!0,ce.litElementHydrateSupport?.({LitElement:m});var Qe=ce.litElementPolyfillSupport;Qe?.({LitElement:m});(ce.litElementVersions??=[]).push("4.2.2");var de=["ean_13","ean_8","upc_a","upc_e"];async function Pe(i){let t=globalThis.BarcodeDetector;if(t?.getSupportedFormats)try{let r=await t.getSupportedFormats();if(de.every(s=>r.includes(s)))return new t({formats:[...de]})}catch{}let e=await import("./chunks/ponyfill-H3WXH5GU.js");return e.prepareZXingModule({overrides:{locateFile:(r,s)=>r.endsWith(".wasm")?i:s+r}}),new e.BarcodeDetector({formats:[...de]})}var Ge=200,Ye=3e3,O=class extends m{constructor(){super(...arguments);this.wasmUrl="";this.error="";this.cameras=[];this.cameraId="";this.busy=!1;this.lastCode="";this.lastAt=0}connectedCallback(){super.connectedCallback(),this.start()}disconnectedCallback(){super.disconnectedCallback(),this.stop()}async start(e){if(this.stopStream(),this.error="",!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){this.error="The camera needs a secure (https) connection, for example Home Assistant Cloud. Type the barcode instead.";return}try{this.stream=await navigator.mediaDevices.getUserMedia({audio:!1,video:e?{deviceId:{exact:e}}:{facingMode:{ideal:"environment"},width:{ideal:1280}}})}catch(n){this.error=`Can't open the camera: ${n.message||n}. Check the camera permission.`;return}await this.updateComplete;let r=this.renderRoot.querySelector("video");if(!r)return;r.srcObject=this.stream,await r.play().catch(()=>{});let s=this.stream.getVideoTracks()[0];this.cameraId=s?.getSettings().deviceId??"";try{let n=await navigator.mediaDevices.enumerateDevices();this.cameras=n.filter(o=>o.kind==="videoinput")}catch{this.cameras=[]}try{this.detector??=await Pe(this.wasmUrl)}catch(n){this.error=`Barcode reader failed to load: ${n.message||n}`;return}this.timer=window.setInterval(()=>{this.tick(r)},Ge)}async tick(e){if(!(this.busy||!this.detector||e.readyState<2)){this.busy=!0;try{let s=(await this.detector.detect(e))[0]?.rawValue,n=Date.now();s&&(s!==this.lastCode||n-this.lastAt>Ye)&&(this.lastCode=s,this.lastAt=n,navigator.vibrate?.(60),this.onCode?.(s))}catch{}finally{this.busy=!1}}}stopStream(){this.timer!==void 0&&window.clearInterval(this.timer),this.timer=void 0,this.stream?.getTracks().forEach(e=>e.stop()),this.stream=void 0}stop(){this.stopStream()}close(){this.stop(),this.onClose?.()}render(){return a`
       <video playsinline muted></video>
-      ${this.error?a:c`<div class="frame"></div>`}
+      ${this.error?c:a`<div class="frame"></div>`}
       <div class="top">
         <button @click=${this.close} aria-label="Close scanner">✕ Done</button>
-        ${this.cameras.length>1?c`<select
+        ${this.cameras.length>1?a`<select
               aria-label="Camera"
               .value=${this.cameraId}
               @change=${e=>this.start(e.target.value)}
             >
-              ${this.cameras.map((e,s)=>c`<option value=${e.deviceId} ?selected=${e.deviceId===this.cameraId}>
-                    ${e.label||`Camera ${s+1}`}
+              ${this.cameras.map((e,r)=>a`<option value=${e.deviceId} ?selected=${e.deviceId===this.cameraId}>
+                    ${e.label||`Camera ${r+1}`}
                   </option>`)}
-            </select>`:a}
+            </select>`:c}
       </div>
       <div class="bottom">
-        ${this.error?c`<div class="msg error" role="alert">${this.error}</div>`:this.message?c`<div class="msg ${this.message.tone}" role="status">${this.message.text}</div>`:c`<div class="hint">Aim at the barcode. Keep scanning; tap Done when finished.</div>`}
+        ${this.error?a`<div class="msg error" role="alert">${this.error}</div>`:this.message?a`<div class="msg ${this.message.tone}" role="status">${this.message.text}</div>`:a`<div class="hint">Aim at the barcode. Keep scanning; tap Done when finished.</div>`}
       </div>
-    `}};O.properties={message:{attribute:!1},error:{state:!0},cameras:{state:!0},cameraId:{state:!0}},O.styles=x`
+    `}};O.properties={message:{attribute:!1},error:{state:!0},cameras:{state:!0},cameraId:{state:!0}},O.styles=b`
     :host {
       position: fixed;
       inset: 0;
@@ -101,68 +101,75 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
       font-size: 13px;
       text-align: center;
     }
-  `;customElements.get("kroger-restock-camera")||customElements.define("kroger-restock-camera",O);var N=5,Qe=4e3;function Je(r){return!("price"in r)&&!("image_url"in r)&&!("aisle"in r)}function Ye(r){return typeof r=="number"?`$${r.toFixed(2)}`:""}var D=class extends m{constructor(){super(...arguments);this.results=[];this.query="";this.busy=!1;this.error="";this.searched=!1;this.confirmRemove=!1;this.brokenImages=new Set;this.keyHandler=e=>{e.key==="Escape"&&this.close()}}connectedCallback(){super.connectedCallback(),this.results=(this.item.candidates??[]).slice(0,N),this.query=this.item.status==="unmatched"&&/^\d+$/.test(this.item.name)?"":this.item.name,document.addEventListener("keydown",this.keyHandler)}disconnectedCallback(){super.disconnectedCallback(),document.removeEventListener("keydown",this.keyHandler),window.clearTimeout(this.confirmTimer)}firstUpdated(){this.results.length?this.query.trim()&&this.results.some(Je)&&this.refreshStale():this.renderRoot.querySelector("input")?.focus()}async refreshStale(){this.busy=!0;try{let s=((await this.callService("search_products",{query:this.query.trim(),limit:N})).products??[]).slice(0,N);s.length&&this.isConnected&&(this.results=s)}catch{}finally{this.busy=!1}}imageFailed(e){this.brokenImages=new Set([...this.brokenImages,e])}close(){this.remove(),this.onClose?.()}finish(){this.remove()}skip(){this.remove(),this.onSkip?.()}async search(){let e=this.query.trim();if(!(!e||this.busy)){this.busy=!0,this.error="";try{let s=await this.callService("search_products",{query:e,limit:N});this.results=(s.products??[]).slice(0,N),this.searched=!0}catch(s){this.error=s?.message||String(s)}finally{this.busy=!1}}}async pick(e){if(!this.busy){this.busy=!0,this.error="";try{let s=await this.callService("resolve_item",{item_id:this.item.item_id,product_id:e.product_id});this.finish(),this.onDone?.(s,"resolve")}catch(s){this.error=s?.message||String(s)}finally{this.busy=!1}}}async removeItem(){if(!this.confirmRemove){this.confirmRemove=!0,window.clearTimeout(this.confirmTimer),this.confirmTimer=window.setTimeout(()=>this.confirmRemove=!1,Qe);return}this.busy=!0;try{let e=await this.callService("set_quantity",{item_id:this.item.item_id,quantity:0});this.finish(),this.onDone?.(e,"remove")}catch(e){this.error=e?.message||String(e)}finally{this.busy=!1}}render(){let e=this.item;return c`
+  `;customElements.get("kroger-restock-camera")||customElements.define("kroger-restock-camera",O);var D=5,Je=4e3;function Xe(i){return!("price"in i)&&!("image_url"in i)&&!("aisle"in i)}function Ze(i){return typeof i=="number"?`$${i.toFixed(2)}`:""}var N=class extends m{constructor(){super(...arguments);this.results=[];this.query="";this.busy=!1;this.error="";this.searched=!1;this.confirmRemove=!1;this.brokenImages=new Set;this.keyHandler=e=>{e.key==="Escape"&&this.close()}}get recommended(){return this.results.find(e=>e.recommended&&e.in_stock!==!1)}connectedCallback(){super.connectedCallback(),this.results=(this.item.candidates??[]).slice(0,D),this.query=this.item.status==="unmatched"&&/^\d+$/.test(this.item.name)?"":this.item.name,document.addEventListener("keydown",this.keyHandler)}disconnectedCallback(){super.disconnectedCallback(),document.removeEventListener("keydown",this.keyHandler),window.clearTimeout(this.confirmTimer)}firstUpdated(){this.results.length?this.query.trim()&&this.results.some(Xe)&&this.refreshStale():this.renderRoot.querySelector("input")?.focus()}async refreshStale(){this.busy=!0;try{let r=((await this.callService("search_products",{query:this.query.trim(),limit:D})).products??[]).slice(0,D);r.length&&this.isConnected&&(this.results=r)}catch{}finally{this.busy=!1}}imageFailed(e){this.brokenImages=new Set([...this.brokenImages,e])}close(){this.remove(),this.onClose?.()}finish(){this.remove()}skip(){this.remove(),this.onSkip?.()}async search(){let e=this.query.trim();if(!(!e||this.busy)){this.busy=!0,this.error="";try{let r=await this.callService("search_products",{query:e,limit:D});this.results=(r.products??[]).slice(0,D),this.searched=!0}catch(r){this.error=r?.message||String(r)}finally{this.busy=!1}}}async pick(e){if(!this.busy){this.busy=!0,this.error="";try{let r=await this.callService("resolve_item",{item_id:this.item.item_id,product_id:e.product_id});this.finish(),this.onDone?.(r,"resolve")}catch(r){this.error=r?.message||String(r)}finally{this.busy=!1}}}async removeItem(){if(!this.confirmRemove){this.confirmRemove=!0,window.clearTimeout(this.confirmTimer),this.confirmTimer=window.setTimeout(()=>this.confirmRemove=!1,Je);return}this.busy=!0;try{let e=await this.callService("set_quantity",{item_id:this.item.item_id,quantity:0});this.finish(),this.onDone?.(e,"remove")}catch(e){this.error=e?.message||String(e)}finally{this.busy=!1}}render(){let e=this.item;return a`
       <div class="backdrop" @click=${this.close}></div>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="title">
         <header>
           <div>
             <h2 id="title">
-              Pick the right product${this.progress&&this.progress.total>1?c`<span class="progress">${this.progress.index} of ${this.progress.total}</span>`:a}
+              Pick the right product${this.progress&&this.progress.total>1?a`<span class="progress">${this.progress.index} of ${this.progress.total}</span>`:c}
             </h2>
             <div class="for">
-              for “${e.name}”${e.quantity>1?c` ×${e.quantity}`:a}
+              for “${e.name}”${e.quantity>1?a` ×${e.quantity}`:c}
             </div>
           </div>
           <button class="close" @click=${this.close} aria-label="Close">✕</button>
         </header>
         <form
           class="search"
-          @submit=${s=>{s.preventDefault(),this.search()}}
+          @submit=${r=>{r.preventDefault(),this.search()}}
         >
           <input
             type="search"
             enterkeyhint="search"
             autocomplete="off"
             .value=${this.query}
-            @input=${s=>this.query=s.target.value}
+            @input=${r=>this.query=r.target.value}
             placeholder="Search by name, e.g. 2% milk"
             aria-label="Search products"
           />
           <button type="submit" ?disabled=${!this.query.trim()||this.busy}>Search</button>
         </form>
-        ${this.error?c`<div class="error" role="alert">${this.error}</div>`:a}
+        ${this.error?a`<div class="error" role="alert">${this.error}</div>`:c}
         <div class="list" aria-busy=${this.busy?"true":"false"}>
-          ${this.results.length?this.results.map(s=>this.renderMatch(s)):c`<div class="empty">
+          ${this.results.length?this.results.map(r=>this.renderMatch(r)):a`<div class="empty">
                 ${this.searched?"No products found. Try other words.":e.status==="unmatched"?"This barcode isn't in the Kroger catalog. Search by name to pick the product.":"No matches yet. Search by name."}
               </div>`}
         </div>
+        ${this.recommended?a`<div class="confirm-row">
+              <button class="use" @click=${()=>this.pick(this.recommended)} ?disabled=${this.busy}>
+                Use ${this.recommended.name}
+              </button>
+            </div>`:c}
         <footer>
           <button class="remove ${this.confirmRemove?"confirm":""}" @click=${this.removeItem} ?disabled=${this.busy}>
             ${this.confirmRemove?"Tap again to remove":"Remove item"}
           </button>
           <span class="right">
-            ${this.progress&&this.progress.index<this.progress.total?c`<button class="skip" @click=${this.skip} ?disabled=${this.busy}>Skip</button>`:a}
+            ${this.progress&&this.progress.index<this.progress.total?a`<button class="skip" @click=${this.skip} ?disabled=${this.busy}>Skip</button>`:c}
             <button class="cancel" @click=${this.close}>${this.progress?"Done":"Cancel"}</button>
           </span>
         </footer>
       </div>
-    `}renderMatch(e){let s=[e.brand&&!e.name.toLowerCase().includes(e.brand.toLowerCase())?e.brand:"",e.size].filter(Boolean).join(" \xB7 "),i=[Ye(e.price),e.aisle].filter(Boolean).join(" \xB7 ");return c`<button class="match" @click=${()=>this.pick(e)} ?disabled=${this.busy}>
-      ${e.image_url&&!this.brokenImages.has(e.image_url)?c`<img
+    `}renderMatch(e){let r=[e.brand&&!e.name.toLowerCase().includes(e.brand.toLowerCase())?e.brand:"",e.size].filter(Boolean).join(" \xB7 "),s=[Ze(e.price),e.aisle].filter(Boolean).join(" \xB7 "),n=["match",e.recommended?"recommended":"",e.in_stock===!1?"unavailable":""].join(" ");return a`<button class=${n} @click=${()=>this.pick(e)} ?disabled=${this.busy}>
+      ${e.image_url&&!this.brokenImages.has(e.image_url)?a`<img
             src=${e.image_url}
             alt=""
             loading="lazy"
             referrerpolicy="no-referrer"
             @error=${()=>this.imageFailed(e.image_url)}
-          />`:c`<span class="noimg" aria-hidden="true"></span>`}
+          />`:a`<span class="noimg" aria-hidden="true"></span>`}
       <span class="text">
+        ${e.recommended?a`<span class="badge">Recommended</span>`:c}
         <span class="name">${e.name}</span>
-        ${s?c`<span class="details">${s}</span>`:a}
+        ${r?a`<span class="details">${r}</span>`:c}
+        ${e.reason?a`<span class="reason">${e.reason}</span>`:c}
         <span class="meta">
-          ${i}${e.in_stock===!1?c`<span class="oos">Out of stock</span>`:a}
+          ${s}${e.in_stock===!1?a`<span class="oos">Out of stock</span>`:c}
         </span>
       </span>
       <span class="pick">Pick</span>
-    </button>`}};D.properties={item:{attribute:!1},results:{state:!0},query:{state:!0},busy:{state:!0},error:{state:!0},searched:{state:!0},confirmRemove:{state:!0},brokenImages:{state:!0}},D.styles=x`
+    </button>`}};N.properties={item:{attribute:!1},results:{state:!0},query:{state:!0},busy:{state:!0},error:{state:!0},searched:{state:!0},confirmRemove:{state:!0},brokenImages:{state:!0}},N.styles=b`
     :host {
       position: fixed;
       inset: 0;
@@ -333,6 +340,45 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
       color: var(--warning-color, #ffa600);
       font-weight: 500;
     }
+    .badge {
+      align-self: flex-start;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text-primary-color, #fff);
+      background: var(--success-color, #43a047);
+      border-radius: 6px;
+      padding: 1px 6px;
+      margin-bottom: 2px;
+    }
+    .reason {
+      font-size: 13px;
+      color: var(--success-color, #43a047);
+    }
+    button.match.recommended {
+      background: var(--secondary-background-color, #f5f5f5);
+      border-radius: 10px;
+    }
+    button.match.unavailable .name,
+    button.match.unavailable img {
+      opacity: 0.55;
+    }
+    .confirm-row {
+      padding: 8px 16px 0;
+    }
+    .confirm-row .use {
+      width: 100%;
+      min-height: 44px;
+      border: none;
+      border-radius: 22px;
+      background: var(--primary-color, #03a9f4);
+      color: var(--text-primary-color, #fff);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 0 16px;
+    }
     .pick {
       flex: none;
       color: var(--primary-color, #03a9f4);
@@ -376,25 +422,274 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
       color: var(--secondary-text-color, #727272);
       white-space: nowrap;
     }
-  `;customElements.get("kroger-restock-fix")||customElements.define("kroger-restock-fix",D);function ce(r){return r?.auth?.external}function Ee(r,t=window){let e=ce(r);return!!(e?.config?.hasBarCodeScanner&&typeof e.fireMessage=="function"&&typeof t.externalBus=="function")}var V=class{constructor(t,e=window){this.bus=t;this.win=e}get open(){return this.wrapper!==void 0}start(t){this.open&&this.restore(),this.options=t,this.original=this.win.externalBus;let e=this.original;this.wrapper=s=>{try{this.inspect(typeof s=="string"?JSON.parse(s):s)}catch{}return e(s)},this.win.externalBus=this.wrapper,this.bus.fireMessage({type:"bar_code/scan",payload:{title:t.title,description:t.description,...t.alternativeLabel?{alternative_option_label:t.alternativeLabel}:{}}})}notify(t){this.open&&this.bus.fireMessage({type:"bar_code/notify",payload:{message:t}})}close(){this.open&&(this.bus.fireMessage({type:"bar_code/close"}),this.restore())}inspect(t){if(!(!t||t.type!=="command")){if(t.command==="bar_code/scan_result"){let e=t.payload??{};typeof e.rawValue=="string"&&this.options?.onCode(e.rawValue,String(e.format??"unknown"))}else if(t.command==="bar_code/aborted"){let e=String(t.payload?.reason??"canceled"),s=this.options;this.restore(),s?.onClose(e)}}}restore(){this.wrapper&&this.win.externalBus===this.wrapper&&this.original&&(this.win.externalBus=this.original),this.wrapper=void 0,this.original=void 0,this.options=void 0}};function U(r){let t=r.name??"";switch(r.result){case"in_cart":{let e=[t,r.size].filter(Boolean).join(" ");return r.aisle&&(e+=` \xB7 ${r.aisle}`),r.already_in_cart?{text:`\u2713 In cart (recorded): ${e}`,tone:"success"}:r.pushed===!1?{text:`\u2713 On list, cart push pending: ${e}`,tone:"warning"}:{text:`\u2713 In cart: ${e}`,tone:"success"}}case"waiting":return{text:`\u23F3 Waiting on stock: ${t}`,tone:"info"};case"unmatched":return{text:`? Unknown code ${r.upc||t} (added for you to fix)`,tone:"warning"};case"needs_review":return{text:`\u2022 Needs review: ${t}`,tone:"warning"};case"duplicate":return r.debounced?{text:"Already scanned",tone:"info"}:{text:`\u21BA Already on list (qty ${r.quantity}): ${t}`,tone:"info"};case"ignored":return{text:`\u2298 ${r.message||"Ignored"}`,tone:"warning"};default:return{text:r.error||"Done",tone:r.error?"error":"info"}}}function W(r){return r.warning?{text:`\u26A0 ${r.warning}`,tone:"warning"}:r.result==="removed"?{text:`Removed: ${r.name}`,tone:"info"}:r.error?{text:`Quantity ${r.quantity} saved; cart push pending: ${r.name}`,tone:"warning"}:{text:`${r.name}: \xD7${r.quantity}`,tone:"success"}}function Re(r){let t=r.trim();if(!t)return null;if(/https?:\/\//i.test(t))return{kind:"url",value:t};let e=t.replace(/[\s-]/g,"");return/^\d{4,14}$/.test(e)?{kind:"upc",value:e}:{kind:"name",value:t}}function Pe(r,t=Date.now()){if(!r)return"";let e=Date.parse(r);if(Number.isNaN(e))return"";let s=Math.max(0,Math.round((t-e)/1e3));if(s<45)return"just now";let i=Math.round(s/60);if(i<60)return`${i} min ago`;let n=Math.round(i/60);return n<24?`${n} h ago`:`${Math.round(n/24)} d ago`}var f="kroger-restock-card",Ge="kroger_restock",Xe=4e3,Ze=3e3;function et(){try{let r=new URL(import.meta.url);return{base:r.href.slice(0,r.href.lastIndexOf("/")+1).split("?")[0],version:r.searchParams.get("v")??""}}catch{return{base:"/kroger_restock_frontend/",version:""}}}function Me(r){window.dispatchEvent(new CustomEvent("haptic",{detail:r}))}var C=class extends m{constructor(){super(...arguments);this._busy=!1;this._text="";this._scanning=!1;this.queue=Promise.resolve();this.lastCode="";this.lastCodeAt=0}static getConfigElement(){return document.createElement(`${f}-editor`)}static getStubConfig(e){return{entity:Te(e)??"",rows:10}}setConfig(e){if(!e)throw new Error("Invalid configuration");this._config={rows:10,scanner:"auto",show_input:!0,show_actions:!0,...e}}getCardSize(){return 2+Math.min(this.items.length,this._config?.rows??10)}getGridOptions(){return{columns:12,min_columns:6,rows:"auto"}}connectedCallback(){super.connectedCallback(),this.clock=window.setInterval(()=>this.requestUpdate(),3e4)}disconnectedCallback(){super.disconnectedCallback(),window.clearInterval(this.clock),window.clearTimeout(this.confirmTimer),this.native?.close(),this.closeCamera()}shouldUpdate(e){if(!e.has("hass")||e.size>1)return!0;let s=e.get("hass"),i=this.entityId;return!s||!i||s.states[i]!==this.hass.states[i]}get entityId(){return this._config?.entity||Te(this.hass)}get stateObj(){let e=this.entityId;return e?this.hass?.states?.[e]:void 0}get items(){let e=this.stateObj?.attributes?.items;return Array.isArray(e)?e:[]}get needsFix(){let e=this.stateObj?.attributes?.needs_fix;return Array.isArray(e)?e:[]}get entryId(){return this.stateObj?.attributes?.config_entry_id}get scannerKind(){let e=this._config?.scanner??"auto";if(e==="off")return null;let s=Ee(this.hass);return e==="app"?s?"app":null:e==="camera"?"camera":s?"app":"camera"}async callService(e,s){let i={...s};return this.entryId&&(i.config_entry_id=this.entryId),(await this.hass.connection.sendMessagePromise({type:"call_service",domain:Ge,service:e,service_data:i,return_response:!0}))?.response??{}}show(e){this._line=e,Me(e.tone==="success"?"success":e.tone==="error"?"failure":"warning")}showError(e){let s={text:e?.message||String(e),tone:"error"};return this.show(s),s}enqueue(e){let s=this.queue.then(e,e);return this.queue=s.catch(()=>{}),s}async scanCode(e){let s=Date.now();if(!(e===this.lastCode&&s-this.lastCodeAt<Ze))return this.lastCode=e,this.lastCodeAt=s,this.enqueue(async()=>{this._busy=!0;try{let i=U(await this.callService("scan_upc",{upc:e,source:"card"}));return this.show(i),i}catch(i){return this.showError(i)}finally{this._busy=!1}})}async submitText(){let e=this._text,s=Re(e);s&&(this._text="",await this.enqueue(async()=>{this._busy=!0;try{let i;s.kind==="url"?i=await this.callService("scan_upc",{url:s.value,source:"card"}):s.kind==="upc"?i=await this.callService("scan_upc",{upc:s.value,source:"card"}):i=await this.callService("add_item",{name:s.value,source:"card"}),this.show(U(i))}catch(i){this.showError(i),this._text||(this._text=e)}finally{this._busy=!1}}))}startScan(){let e=this.scannerKind;e==="app"?this.startNative():e==="camera"&&this.openCamera()}startNative(){let e=ce(this.hass);e&&(this.native??=new V(e),this._scanning=!0,this.native.start({title:"Scan groceries",description:"Aim at the barcode. Keep scanning; close when you're done.",alternativeLabel:"Type it instead",onCode:s=>{this.scanCode(s).then(i=>{i&&this.native?.notify(i.text)})},onClose:s=>{this._scanning=!1,s==="alternative_options"&&this.updateComplete.then(()=>this.renderRoot.querySelector("input")?.focus())}}))}openCamera(){if(this.camera)return;let{base:e,version:s}=et(),i=document.createElement("kroger-restock-camera");i.wasmUrl=`${e}zxing_reader.wasm${s?`?v=${s}`:""}`,i.onCode=n=>{this.scanCode(n).then(o=>{o&&this.camera&&(this.camera.message=o)})},i.onClose=()=>this.closeCamera(),document.body.appendChild(i),this.camera=i,this._scanning=!0}closeCamera(){this.camera?.remove(),this.camera=void 0,this._scanning=!1}async setQuantity(e,s){if(s<1&&this._confirmRemove!==e.item_id){this._confirmRemove=e.item_id,window.clearTimeout(this.confirmTimer),this.confirmTimer=window.setTimeout(()=>this._confirmRemove=void 0,Xe),Me("light");return}this._confirmRemove=void 0,await this.enqueue(async()=>{this._busy=!0;try{this.show(W(await this.callService("set_quantity",{item_id:e.item_id,quantity:s})))}catch(i){this.showError(i)}finally{this._busy=!1}})}undo(e){return this.setQuantity(e,e.quantity-(e.added??1))}openFix(e,s){document.querySelector("kroger-restock-fix")?.remove();let i=document.createElement("kroger-restock-fix");return i.item=e,i.progress=s,i.callService=(n,o)=>this.callService(n,o),i.onDone=(n,o)=>this.show(o==="remove"?W(n):U(n)),document.body.appendChild(i),i}fixAll(){let e=this.needsFix.map(o=>o.item_id),s=e.length,i=0,n=()=>{let o=new Map(this.needsFix.map(h=>[h.item_id,h]));for(;e.length&&!o.has(e[0]);)e.shift(),i+=1;let d=e.shift();if(d===void 0)return;i+=1;let l=this.openFix(o.get(d),{index:i,total:s});l.onDone=(h,p)=>{this.show(p==="remove"?W(h):U(h)),n()},l.onSkip=n};n()}render(){if(!this._config||!this.hass)return a;let e=this._config,s=this.stateObj,i=this.scannerKind,n=this.items.slice(0,e.rows??10);return c`
+  `;customElements.get("kroger-restock-fix")||customElements.define("kroger-restock-fix",N);function K(i,t){switch(i.result){case"skipped":return{text:`Skipped: ${t}`,tone:"info"};case"have_it":return{text:`Have it: ${t}`,tone:"success"};case"ordered":return{text:`Ordering: ${t}`,tone:"success"};case"in_pantry":return{text:`In pantry: ${t}`,tone:"success"};case"waiting":return{text:`Still needs a decision: ${t}`,tone:"warning"};default:return{text:i.error||`Done: ${t}`,tone:i.error?"error":"info"}}}var q=class extends m{constructor(){super(...arguments);this.mode="check";this.found=[];this.query="";this.busy=!1;this.error="";this.searched=!1;this.keyHandler=e=>{e.key==="Escape"&&this.close()}}connectedCallback(){super.connectedCallback(),this.query=this.item.tandoor?.food||this.item.name,document.addEventListener("keydown",this.keyHandler)}disconnectedCallback(){super.disconnectedCallback(),document.removeEventListener("keydown",this.keyHandler)}firstUpdated(){this.mode==="link"&&this.query.trim()&&this.search()}close(){this.remove(),this.onClose?.()}skipForNow(){this.remove(),this.onSkip?.()}finish(e){this.remove(),this.onDone?.(e)}async search(){let e=this.query.trim();if(!(!e||this.busy)){this.busy=!0,this.error="";try{let r=await this.callService("search_pantry",{query:e});this.found=(r.products??[]).slice(0,10),this.searched=!0}catch(r){this.error=r?.message||String(r)}finally{this.busy=!1}}}async link(e){await this.run("link_pantry",{item_id:this.item.item_id,grocy_product_id:e.id})}async decide(e){await this.run("pantry_decision",{item_id:this.item.item_id,decision:e})}async run(e,r){if(!this.busy){this.busy=!0,this.error="";try{this.finish(await this.callService(e,r))}catch(s){this.error=s?.message||String(s)}finally{this.busy=!1}}}render(){let e=this.item.tandoor??{},r=this.mode==="link"?"Link to pantry item":"Check pantry",s=this.progress&&this.progress.total>1?a`<span class="progress">${this.progress.index} of ${this.progress.total}</span>`:c;return a`
+      <div class="backdrop" @click=${this.close}></div>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="title">
+        <header>
+          <div>
+            <h2 id="title">${r}${s}</h2>
+            <div class="for">for “${e.food||this.item.name}”${e.note?a` · ${e.note}`:c}</div>
+          </div>
+          <button class="close" @click=${this.close} aria-label="Close">✕</button>
+        </header>
+        ${e.pantry?a`<div class="pantry">
+              ${e.pantry}${e.checked?a`<div class="checked">${e.checked}</div>`:c}
+            </div>`:c}
+        ${this.error?a`<div class="error" role="alert">${this.error}</div>`:c}
+        ${this.mode==="link"?this.renderLink():this.renderCheck()}
+        <footer>
+          <button class="skip-item" @click=${()=>this.decide("skip")} ?disabled=${this.busy}>Skip item</button>
+          <span class="right">
+            ${this.progress&&this.progress.index<this.progress.total?a`<button class="later" @click=${this.skipForNow} ?disabled=${this.busy}>Next</button>`:c}
+            <button class="cancel" @click=${this.close}>${this.progress?"Done":"Cancel"}</button>
+          </span>
+        </footer>
+      </div>
+    `}renderCheck(){return a`<div class="choices">
+      <button class="primary" @click=${()=>this.decide("order")} ?disabled=${this.busy}>Order</button>
+      <button class="secondary" @click=${()=>this.decide("have_it")} ?disabled=${this.busy}>Have it</button>
+    </div>`}renderLink(){return a`
+      <form
+        class="search"
+        @submit=${e=>{e.preventDefault(),this.search()}}
+      >
+        <input
+          type="search"
+          enterkeyhint="search"
+          autocomplete="off"
+          .value=${this.query}
+          @input=${e=>this.query=e.target.value}
+          placeholder="Search your pantry (Grocy)"
+          aria-label="Search pantry"
+        />
+        <button type="submit" ?disabled=${!this.query.trim()||this.busy}>Search</button>
+      </form>
+      <div class="list" aria-busy=${this.busy?"true":"false"}>
+        ${this.found.length?this.found.map(e=>a`<button class="match" @click=${()=>this.link(e)} ?disabled=${this.busy}>
+                <span class="text"
+                  ><span class="name">${e.name}</span>${e.stock_unit?a`<span class="details">Counted in ${e.stock_unit}</span>`:c}</span
+                >
+                <span class="pick">Link</span>
+              </button>`):a`<div class="empty">
+              ${this.searched?"No pantry products found. Try other words.":"Searching your pantry\u2026"}
+            </div>`}
+      </div>
+      <div class="choices">
+        <button class="secondary" @click=${()=>this.decide("order")} ?disabled=${this.busy}>Order anyway</button>
+      </div>
+    `}};q.properties={item:{attribute:!1},mode:{attribute:!1},found:{state:!0},query:{state:!0},busy:{state:!0},error:{state:!0},searched:{state:!0}},q.styles=b`
+    :host {
+      position: fixed;
+      inset: 0;
+      z-index: 9000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--ha-font-family-body, Roboto, sans-serif);
+      color: var(--primary-text-color, #212121);
+    }
+    .backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+    }
+    .sheet {
+      position: relative;
+      width: min(520px, 100% - 32px);
+      max-height: min(720px, 100% - 48px);
+      display: flex;
+      flex-direction: column;
+      background: var(--card-background-color, #fff);
+      border-radius: var(--ha-dialog-border-radius, 24px);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+      overflow: hidden;
+    }
+    @media (max-width: 600px) {
+      :host {
+        align-items: flex-end;
+      }
+      .sheet {
+        width: 100%;
+        max-height: 88%;
+        border-radius: 20px 20px 0 0;
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 18px 16px 8px 20px;
+    }
+    h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 500;
+    }
+    .progress {
+      margin-left: 10px;
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--secondary-text-color, #727272);
+    }
+    .for,
+    .checked,
+    .details {
+      color: var(--secondary-text-color, #727272);
+      font-size: 13.5px;
+      overflow-wrap: anywhere;
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+    .close {
+      border: none;
+      background: transparent;
+      font-size: 18px;
+      width: 40px;
+      height: 40px;
+      border-radius: 20px;
+      color: var(--secondary-text-color, #727272);
+    }
+    .pantry {
+      margin: 4px 16px 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--secondary-background-color, #f5f5f5);
+      font-size: 15px;
+      line-height: 1.35;
+    }
+    .error {
+      margin: 0 16px 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border-left: 4px solid var(--error-color, #db4437);
+      background: var(--secondary-background-color, #f5f5f5);
+    }
+    .choices {
+      display: flex;
+      gap: 8px;
+      padding: 8px 16px 12px;
+    }
+    .choices button {
+      flex: 1;
+      min-height: 44px;
+      border-radius: 22px;
+      font-weight: 500;
+    }
+    .primary {
+      border: none;
+      background: var(--primary-color, #03a9f4);
+      color: var(--text-primary-color, #fff);
+    }
+    .secondary {
+      border: 1px solid var(--primary-color, #03a9f4);
+      background: transparent;
+      color: var(--primary-color, #03a9f4);
+    }
+    form.search {
+      display: flex;
+      gap: 8px;
+      padding: 4px 16px 8px;
+    }
+    form.search input {
+      flex: 1;
+      min-width: 0;
+      min-height: 42px;
+      padding: 0 14px;
+      font-size: 16px;
+      color: inherit;
+      background: var(--secondary-background-color, #f5f5f5);
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      border-radius: 21px;
+      outline: none;
+    }
+    form.search button {
+      border: none;
+      border-radius: 21px;
+      padding: 0 16px;
+      background: var(--primary-color, #03a9f4);
+      color: var(--text-primary-color, #fff);
+      font-weight: 500;
+    }
+    .list {
+      overflow-y: auto;
+      padding: 0 8px;
+      flex: 1;
+    }
+    .empty {
+      padding: 16px 12px;
+      color: var(--secondary-text-color, #727272);
+    }
+    button.match {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      text-align: left;
+      padding: 12px 8px;
+      border: none;
+      border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      background: transparent;
+    }
+    .text {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .name {
+      font-size: 15px;
+    }
+    .pick {
+      color: var(--primary-color, #03a9f4);
+      font-weight: 500;
+    }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+    }
+    footer button {
+      border: none;
+      background: transparent;
+      min-height: 40px;
+      padding: 0 12px;
+      border-radius: 20px;
+      font-weight: 500;
+    }
+    .skip-item {
+      color: var(--error-color, #db4437);
+    }
+    .cancel,
+    .later {
+      color: var(--primary-color, #03a9f4);
+    }
+    .right {
+      display: flex;
+      gap: 4px;
+    }
+  `;customElements.get("kroger-restock-pantry")||customElements.define("kroger-restock-pantry",q);function le(i){return i?.auth?.external}function Te(i,t=window){let e=le(i);return!!(e?.config?.hasBarCodeScanner&&typeof e.fireMessage=="function"&&typeof t.externalBus=="function")}var W=class{constructor(t,e=window){this.bus=t;this.win=e}get open(){return this.wrapper!==void 0}start(t){this.open&&this.restore(),this.options=t,this.original=this.win.externalBus;let e=this.original;this.wrapper=r=>{try{this.inspect(typeof r=="string"?JSON.parse(r):r)}catch{}return e(r)},this.win.externalBus=this.wrapper,this.bus.fireMessage({type:"bar_code/scan",payload:{title:t.title,description:t.description,...t.alternativeLabel?{alternative_option_label:t.alternativeLabel}:{}}})}notify(t){this.open&&this.bus.fireMessage({type:"bar_code/notify",payload:{message:t}})}close(){this.open&&(this.bus.fireMessage({type:"bar_code/close"}),this.restore())}inspect(t){if(!(!t||t.type!=="command")){if(t.command==="bar_code/scan_result"){let e=t.payload??{};typeof e.rawValue=="string"&&this.options?.onCode(e.rawValue,String(e.format??"unknown"))}else if(t.command==="bar_code/aborted"){let e=String(t.payload?.reason??"canceled"),r=this.options;this.restore(),r?.onClose(e)}}}restore(){this.wrapper&&this.win.externalBus===this.wrapper&&this.original&&(this.win.externalBus=this.original),this.wrapper=void 0,this.original=void 0,this.options=void 0}};function H(i){let t=i.name??"";switch(i.result){case"in_cart":{let e=[t,i.size].filter(Boolean).join(" ");return i.aisle&&(e+=` \xB7 ${i.aisle}`),i.already_in_cart?{text:`\u2713 In cart (recorded): ${e}`,tone:"success"}:i.pushed===!1?{text:`\u2713 On list, cart push pending: ${e}`,tone:"warning"}:{text:`\u2713 In cart: ${e}`,tone:"success"}}case"waiting":return{text:`\u23F3 Waiting on stock: ${t}`,tone:"info"};case"unmatched":return{text:`? Unknown code ${i.upc||t} (added for you to fix)`,tone:"warning"};case"needs_review":return{text:`\u2022 Needs review: ${t}`,tone:"warning"};case"duplicate":return i.debounced?{text:"Already scanned",tone:"info"}:{text:`\u21BA Already on list (qty ${i.quantity}): ${t}`,tone:"info"};case"ignored":return{text:`\u2298 ${i.message||"Ignored"}`,tone:"warning"};default:return{text:i.error||"Done",tone:i.error?"error":"info"}}}function Q(i){return i.warning?{text:`\u26A0 ${i.warning}`,tone:"warning"}:i.result==="removed"?{text:`Removed: ${i.name}`,tone:"info"}:i.error?{text:`Quantity ${i.quantity} saved; cart push pending: ${i.name}`,tone:"warning"}:{text:`${i.name}: \xD7${i.quantity}`,tone:"success"}}function Me(i){let t=i.trim();if(!t)return null;if(/https?:\/\//i.test(t))return{kind:"url",value:t};let e=t.replace(/[\s-]/g,"");return/^\d{4,14}$/.test(e)?{kind:"upc",value:e}:{kind:"name",value:t}}function Le(i,t=Date.now()){if(!i)return"";let e=Date.parse(i);if(Number.isNaN(e))return"";let r=Math.max(0,Math.round((t-e)/1e3));if(r<45)return"just now";let s=Math.round(r/60);if(s<60)return`${s} min ago`;let n=Math.round(s/60);return n<24?`${n} h ago`:`${Math.round(n/24)} d ago`}var f="kroger-restock-card",et="kroger_restock",tt=4e3,rt=3e3,he={link_pantry:"link",check_pantry:"check"};function st(){try{let i=new URL(import.meta.url);return{base:i.href.slice(0,i.href.lastIndexOf("/")+1).split("?")[0],version:i.searchParams.get("v")??""}}catch{return{base:"/kroger_restock_frontend/",version:""}}}function Ie(i){window.dispatchEvent(new CustomEvent("haptic",{detail:i}))}var A=class extends m{constructor(){super(...arguments);this._busy=!1;this._text="";this._scanning=!1;this.queue=Promise.resolve();this.lastCode="";this.lastCodeAt=0}static getConfigElement(){return document.createElement(`${f}-editor`)}static getStubConfig(e){return{entity:Oe(e)??"",rows:10}}setConfig(e){if(!e)throw new Error("Invalid configuration");this._config={rows:10,scanner:"auto",show_input:!0,show_actions:!0,...e}}getCardSize(){return 2+Math.min(this.items.length,this._config?.rows??10)}getGridOptions(){return{columns:12,min_columns:6,rows:"auto"}}connectedCallback(){super.connectedCallback(),this.clock=window.setInterval(()=>this.requestUpdate(),3e4)}disconnectedCallback(){super.disconnectedCallback(),window.clearInterval(this.clock),window.clearTimeout(this.confirmTimer),this.native?.close(),this.closeCamera()}shouldUpdate(e){if(!e.has("hass")||e.size>1)return!0;let r=e.get("hass"),s=this.entityId;return!r||!s||r.states[s]!==this.hass.states[s]}get entityId(){return this._config?.entity||Oe(this.hass)}get stateObj(){let e=this.entityId;return e?this.hass?.states?.[e]:void 0}get items(){let e=this.stateObj?.attributes?.items;return Array.isArray(e)?e:[]}get needsFix(){let e=this.stateObj?.attributes?.needs_fix;return Array.isArray(e)?e:[]}get entryId(){return this.stateObj?.attributes?.config_entry_id}get scannerKind(){let e=this._config?.scanner??"auto";if(e==="off")return null;let r=Te(this.hass);return e==="app"?r?"app":null:e==="camera"?"camera":r?"app":"camera"}async callService(e,r){let s={...r};return this.entryId&&(s.config_entry_id=this.entryId),(await this.hass.connection.sendMessagePromise({type:"call_service",domain:et,service:e,service_data:s,return_response:!0}))?.response??{}}show(e){this._line=e,Ie(e.tone==="success"?"success":e.tone==="error"?"failure":"warning")}showError(e){let r={text:e?.message||String(e),tone:"error"};return this.show(r),r}enqueue(e){let r=this.queue.then(e,e);return this.queue=r.catch(()=>{}),r}async scanCode(e){let r=Date.now();if(!(e===this.lastCode&&r-this.lastCodeAt<rt))return this.lastCode=e,this.lastCodeAt=r,this.enqueue(async()=>{this._busy=!0;try{let s=H(await this.callService("scan_upc",{upc:e,source:"card"}));return this.show(s),s}catch(s){return this.showError(s)}finally{this._busy=!1}})}async submitText(){let e=this._text,r=Me(e);r&&(this._text="",await this.enqueue(async()=>{this._busy=!0;try{let s;r.kind==="url"?s=await this.callService("scan_upc",{url:r.value,source:"card"}):r.kind==="upc"?s=await this.callService("scan_upc",{upc:r.value,source:"card"}):s=await this.callService("add_item",{name:r.value,source:"card"}),this.show(H(s))}catch(s){this.showError(s),this._text||(this._text=e)}finally{this._busy=!1}}))}startScan(){let e=this.scannerKind;e==="app"?this.startNative():e==="camera"&&this.openCamera()}startNative(){let e=le(this.hass);e&&(this.native??=new W(e),this._scanning=!0,this.native.start({title:"Scan groceries",description:"Aim at the barcode. Keep scanning; close when you're done.",alternativeLabel:"Type it instead",onCode:r=>{this.scanCode(r).then(s=>{s&&this.native?.notify(s.text)})},onClose:r=>{this._scanning=!1,r==="alternative_options"&&this.updateComplete.then(()=>this.renderRoot.querySelector("input")?.focus())}}))}openCamera(){if(this.camera)return;let{base:e,version:r}=st(),s=document.createElement("kroger-restock-camera");s.wasmUrl=`${e}zxing_reader.wasm${r?`?v=${r}`:""}`,s.onCode=n=>{this.scanCode(n).then(o=>{o&&this.camera&&(this.camera.message=o)})},s.onClose=()=>this.closeCamera(),document.body.appendChild(s),this.camera=s,this._scanning=!0}closeCamera(){this.camera?.remove(),this.camera=void 0,this._scanning=!1}async setQuantity(e,r){if(r<1&&this._confirmRemove!==e.item_id){this._confirmRemove=e.item_id,window.clearTimeout(this.confirmTimer),this.confirmTimer=window.setTimeout(()=>this._confirmRemove=void 0,tt),Ie("light");return}this._confirmRemove=void 0,await this.enqueue(async()=>{this._busy=!0;try{this.show(Q(await this.callService("set_quantity",{item_id:e.item_id,quantity:r})))}catch(s){this.showError(s)}finally{this._busy=!1}})}undo(e){return this.setQuantity(e,e.quantity-(e.added??1))}openFix(e,r){document.querySelector("kroger-restock-fix")?.remove();let s=document.createElement("kroger-restock-fix");return s.item=e,s.progress=r,s.callService=(n,o)=>this.callService(n,o),s.onDone=(n,o)=>this.show(o==="remove"?Q(n):H(n)),document.body.appendChild(s),s}openPantry(e,r){document.querySelector("kroger-restock-pantry")?.remove();let s=document.createElement("kroger-restock-pantry");return s.item=e,s.mode=he[e.status]??"check",s.progress=r,s.callService=(n,o)=>this.callService(n,o),s.onDone=n=>this.show(K(n,e.name)),document.body.appendChild(s),s}openDecision(e,r){return e.status in he?this.openPantry(e,r):this.openFix(e,r)}async pantryDecision(e,r){await this.enqueue(async()=>{this._busy=!0;try{this.show(K(await this.callService("pantry_decision",{item_id:e.item_id,decision:r}),e.name))}catch(s){this.showError(s)}finally{this._busy=!1}})}fixAll(){let e=this.needsFix.map(o=>o.item_id),r=e.length,s=0,n=()=>{let o=new Map(this.needsFix.map(p=>[p.item_id,p]));for(;e.length&&!o.has(e[0]);)e.shift(),s+=1;let h=e.shift();if(h===void 0)return;s+=1;let d=o.get(h);if(d.status in he){let p=this.openPantry(d,{index:s,total:r});p.onDone=l=>{this.show(K(l,d.name)),n()},p.onSkip=n;return}let u=this.openFix(d,{index:s,total:r});u.onDone=(p,l)=>{this.show(l==="remove"?Q(p):H(p)),n()},u.onSkip=n};n()}render(){if(!this._config||!this.hass)return c;let e=this._config,r=this.stateObj,s=this.scannerKind,n=this.items.slice(0,e.rows??10);return a`
       <ha-card .header=${e.title||void 0}>
         <div class="controls">
-          ${i?c`<button
+          ${s?a`<button
                 class="scan"
                 @click=${this.startScan}
                 ?disabled=${this._scanning}
                 aria-label="Scan a barcode"
               >
                 <ha-icon icon="mdi:barcode-scan"></ha-icon><span>Scan</span>
-              </button>`:a}
+              </button>`:c}
           ${this.renderFixButton()}
-          ${e.shortcut?c`<a
+          ${e.shortcut?a`<a
                 class="scan secondary"
                 href=${`shortcuts://run-shortcut?name=${encodeURIComponent(e.shortcut)}`}
                 aria-label="Run the iPhone Shortcut"
                 ><ha-icon icon="mdi:apple-ios"></ha-icon><span>Shortcut</span></a
-              >`:a}
-          ${e.show_input?c`<form
+              >`:c}
+          ${e.show_input?a`<form
                 class="add"
                 @submit=${o=>{o.preventDefault(),this.submitText()}}
               >
@@ -410,44 +705,64 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
                 <button type="submit" ?disabled=${!this._text.trim()||this._busy} aria-label="Add">
                   <ha-icon icon="mdi:plus"></ha-icon>
                 </button>
-              </form>`:a}
+              </form>`:c}
         </div>
-        ${this._line?c`<div class="line ${this._line.tone}" role="status">${this._line.text}</div>`:a}
-        ${s?n.length===0?c`<div class="empty">Nothing scanned yet.</div>`:c`<ul class="rows">
+        ${this._line?a`<div class="line ${this._line.tone}" role="status">${this._line.text}</div>`:c}
+        ${r?n.length===0?a`<div class="empty">Nothing scanned yet.</div>`:a`<ul class="rows">
                 ${n.map(o=>this.renderRow(o))}
-              </ul>`:c`<div class="empty warn">
+              </ul>`:a`<div class="empty warn">
               Pick the Kroger Restock "Recently scanned" sensor in the card settings.
             </div>`}
+        ${this.renderConnections()}
       </ha-card>
-    `}renderFixButton(){let e=this.needsFix.length;return c`<button
+    `}renderConnections(){let e=this.stateObj?.attributes?.connections;if(!e||!e.tandoor?.configured&&!e.grocy?.configured)return c;let r=n=>{if(!n)return"never";let o=new Date(n);return Number.isNaN(o.getTime())?"never":o.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})},s=[];if(e.tandoor?.configured){let n=e.tandoor.last_counts,o=n?` \xB7 ${n.imported} new, ${n.in_pantry} in pantry, ${n.ordered} ordered, ${n.waiting} waiting`:"";s.push(a`<div class=${e.tandoor.error?"conn error":"conn"}>
+          Tandoor: ${e.tandoor.error?`can't connect (${e.tandoor.error})`:`imported ${r(e.tandoor.last_import)}${o}`}
+        </div>`)}return e.grocy?.configured&&s.push(a`<div class=${e.grocy.error?"conn error":"conn"}>
+          Pantry: ${e.grocy.error?`Grocy didn't answer (${e.grocy.error})`:`checked ${r(e.grocy.last_check)}`}
+        </div>`),a`<div class="connections">${s}</div>`}renderFixButton(){let e=this.needsFix.length;return a`<button
       class="fixall"
       @click=${this.fixAll}
       ?disabled=${e===0}
       aria-label=${e?`Fix ${e} item${e===1?"":"s"} that need a product picked`:"Nothing to fix"}
       title=${e?"Pick the right product for items that need review":"Nothing needs fixing"}
     >
-      <ha-icon icon="mdi:auto-fix"></ha-icon><span>Fix</span>${e?c`<span class="badge">${e>99?"99+":e}</span>`:a}
-    </button>`}renderRow(e){let s=this._config.show_actions,i=e.status==="needs_review"||e.status==="unmatched",n=this._confirmRemove===e.item_id,o=[e.name,e.size?`(${e.size})`:""].filter(Boolean).join(" "),d=e.status==="in_cart"&&/out of stock/i.test(e.status_text??"");return c`<li class="row status-${e.status} ${d?"out-now":""}">
+      <ha-icon icon="mdi:auto-fix"></ha-icon><span>Fix</span>${e?a`<span class="badge">${e>99?"99+":e}</span>`:c}
+    </button>`}renderRow(e){let r=this._config.show_actions,s=e.status==="needs_review"||e.status==="unmatched",n=e.tandoor,o=e.status==="link_pantry"?"Link":e.status==="check_pantry"?"Check":"",h=this._confirmRemove===e.item_id,d=[e.name,e.size?`(${e.size})`:""].filter(Boolean).join(" "),u=e.status==="in_cart"&&/out of stock/i.test(e.status_text??"");return a`<li class="row status-${e.status} ${u?"out-now":""}">
       <div class="main">
         <div class="name">
-          <span>${o}</span>${e.quantity>1?c`<span class="qty">×${e.quantity}</span>`:a}
+          <span>${d}</span>${e.quantity>1?a`<span class="qty">×${e.quantity}</span>`:c}
         </div>
         <div class="sub">
-          ${e.status_text??e.status}${e.at?c` · ${Pe(e.at)}`:a}
+          ${e.status_text??e.status}${e.at?a` · ${Le(e.at)}`:c}
         </div>
+        ${n?a`<div class="tandoor">
+              <span class="chip">Tandoor</span>${n.note?a`<span class="note">${n.note}</span>`:c}${n.checked?a`<span class="checked">${n.checked}</span>`:c}
+            </div>`:c}
+        ${r&&e.status==="in_pantry"?a`<div class="inline-actions">
+              <button class="text" @click=${()=>this.pantryDecision(e,"have_it")} ?disabled=${this._busy}>
+                Have it
+              </button>
+              <button class="text" @click=${()=>this.pantryDecision(e,"order")} ?disabled=${this._busy}>
+                Order anyway
+              </button>
+            </div>`:c}
       </div>
-      ${s?c`<div class="actions">
-            ${e.can_undo?c`<button class="text" @click=${()=>this.undo(e)} ?disabled=${this._busy}>
+      ${r?a`<div class="actions">
+            ${e.can_undo?a`<button class="text" @click=${()=>this.undo(e)} ?disabled=${this._busy}>
                   Undo +${e.added??1}
-                </button>`:a}
-            ${i?c`<button class="text" @click=${()=>this.openFix(e)}>Fix</button>`:a}
+                </button>`:c}
+            ${s?a`<button class="text" @click=${()=>this.openFix(e)}>
+                  ${e.status==="needs_review"&&n?"Choose":"Fix"}
+                </button>`:c}
+            ${o?a`<button class="text" @click=${()=>this.openPantry(e)}>${o}</button>`:c}
+
             <button
-              class="icon ${n?"confirm":""}"
+              class="icon ${h?"confirm":""}"
               @click=${()=>this.setQuantity(e,e.quantity-1)}
               ?disabled=${this._busy}
               aria-label=${e.quantity>1?`One less ${e.name}`:`Remove ${e.name}`}
             >
-              ${n?c`<span>Remove?</span>`:c`<ha-icon icon=${e.quantity>1?"mdi:minus":"mdi:delete-outline"}></ha-icon>`}
+              ${h?a`<span>Remove?</span>`:a`<ha-icon icon=${e.quantity>1?"mdi:minus":"mdi:delete-outline"}></ha-icon>`}
             </button>
             <button
               class="icon"
@@ -457,8 +772,8 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
             >
               <ha-icon icon="mdi:plus"></ha-icon>
             </button>
-          </div>`:a}
-    </li>`}};C.properties={hass:{attribute:!1},_config:{state:!0},_line:{state:!0},_busy:{state:!0},_text:{state:!0},_confirmRemove:{state:!0},_scanning:{state:!0}},C.styles=x`
+          </div>`:c}
+    </li>`}};A.properties={hass:{attribute:!1},_config:{state:!0},_line:{state:!0},_busy:{state:!0},_text:{state:!0},_confirmRemove:{state:!0},_scanning:{state:!0}},A.styles=b`
     ha-card {
       overflow: hidden;
     }
@@ -624,6 +939,58 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .tandoor {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-top: 2px;
+      font-size: 12.5px;
+      color: var(--secondary-text-color);
+    }
+    .tandoor .chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid var(--divider-color);
+      color: var(--primary-text-color);
+    }
+    .tandoor .note {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .inline-actions {
+      display: flex;
+      gap: 4px;
+      margin: 2px 0 0 -8px;
+    }
+    .inline-actions button {
+      border: none;
+      background: transparent;
+      color: var(--primary-color);
+      font-weight: 500;
+      min-height: 36px;
+      padding: 0 8px;
+      border-radius: 18px;
+      cursor: pointer;
+    }
+    .connections {
+      padding: 6px 12px 10px;
+      border-top: 1px solid var(--divider-color);
+      font-size: 12px;
+      color: var(--secondary-text-color);
+    }
+    .connections .error {
+      color: var(--error-color, #db4437);
+    }
+    .status-in_pantry .sub {
+      color: var(--success-color, #43a047);
+    }
+    .status-check_pantry .sub,
+    .status-link_pantry .sub,
     .out-now .sub,
     .status-needs_review .sub,
     .status-unmatched .sub,
@@ -660,14 +1027,14 @@ var B=globalThis,z=B.ShadowRoot&&(B.ShadyCSS===void 0||B.ShadyCSS.nativeShadow)&
     .actions button:disabled {
       opacity: 0.5;
     }
-  `;function Te(r){if(r?.states)return Object.keys(r.states).find(t=>{let e=r.states[t]?.attributes;return t.startsWith("sensor.")&&Array.isArray(e?.items)&&"todo_entity_id"in(e??{})})}var tt=[{name:"entity",selector:{entity:{domain:"sensor",integration:"kroger_restock"}}},{name:"title",selector:{text:{}}},{name:"rows",selector:{number:{min:1,max:25,mode:"box"}}},{name:"scanner",selector:{select:{mode:"dropdown",options:[{value:"auto",label:"Automatic (app scanner, else camera)"},{value:"app",label:"Home Assistant app scanner only"},{value:"camera",label:"Browser camera only"},{value:"off",label:"No scan button"}]}}},{name:"show_input",selector:{boolean:{}}},{name:"show_actions",selector:{boolean:{}}},{name:"shortcut",selector:{text:{}}}],st={entity:"Recently scanned sensor",title:"Title (optional)",rows:"Items to show",scanner:"Scan button",show_input:"Show the text field (barcode, name or link)",show_actions:"Show \u2212 / + / undo buttons",shortcut:"iPhone Shortcut to run (optional, name)"},it={shortcut:"Adds a button that runs this Shortcut, e.g. Grocery scan. Leave empty for none."},q=class extends m{setConfig(t){this._config=t}render(){if(!this.hass||!this._config)return a;let t={rows:10,scanner:"auto",show_input:!0,show_actions:!0,...this._config};return c`<ha-form
+  `;function Oe(i){if(i?.states)return Object.keys(i.states).find(t=>{let e=i.states[t]?.attributes;return t.startsWith("sensor.")&&Array.isArray(e?.items)&&"todo_entity_id"in(e??{})})}var it=[{name:"entity",selector:{entity:{domain:"sensor",integration:"kroger_restock"}}},{name:"title",selector:{text:{}}},{name:"rows",selector:{number:{min:1,max:25,mode:"box"}}},{name:"scanner",selector:{select:{mode:"dropdown",options:[{value:"auto",label:"Automatic (app scanner, else camera)"},{value:"app",label:"Home Assistant app scanner only"},{value:"camera",label:"Browser camera only"},{value:"off",label:"No scan button"}]}}},{name:"show_input",selector:{boolean:{}}},{name:"show_actions",selector:{boolean:{}}},{name:"shortcut",selector:{text:{}}}],nt={entity:"Recently scanned sensor",title:"Title (optional)",rows:"Items to show",scanner:"Scan button",show_input:"Show the text field (barcode, name or link)",show_actions:"Show \u2212 / + / undo buttons",shortcut:"iPhone Shortcut to run (optional, name)"},ot={shortcut:"Adds a button that runs this Shortcut, e.g. Grocery scan. Leave empty for none."},U=class extends m{setConfig(t){this._config=t}render(){if(!this.hass||!this._config)return c;let t={rows:10,scanner:"auto",show_input:!0,show_actions:!0,...this._config};return a`<ha-form
       .hass=${this.hass}
       .data=${t}
-      .schema=${tt}
-      .computeLabel=${e=>st[e.name]??e.name}
-      .computeHelper=${e=>it[e.name]}
+      .schema=${it}
+      .computeLabel=${e=>nt[e.name]??e.name}
+      .computeHelper=${e=>ot[e.name]}
       @value-changed=${this.changed}
-    ></ha-form>`}changed(t){t.stopPropagation();let e={...t.detail.value,type:`custom:${f}`};for(let s of["title","shortcut"])e[s]||delete e[s];this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:e},bubbles:!0,composed:!0}))}};q.properties={hass:{attribute:!1},_config:{state:!0}};customElements.get(f)||customElements.define(f,C);customElements.get(`${f}-editor`)||customElements.define(`${f}-editor`,q);var K=window;K.customCards=K.customCards||[];K.customCards.some(r=>r.type===f)||K.customCards.push({type:f,name:"Kroger Restock scanner",description:"Scan or type groceries onto the Kroger Restock list and fix recent additions.",preview:!0,documentationURL:"https://github.com/thrivestorm2/ha-kroger-restock#restock-scanner-card"});
+    ></ha-form>`}changed(t){t.stopPropagation();let e={...t.detail.value,type:`custom:${f}`};for(let r of["title","shortcut"])e[r]||delete e[r];this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:e},bubbles:!0,composed:!0}))}};U.properties={hass:{attribute:!1},_config:{state:!0}};customElements.get(f)||customElements.define(f,A);customElements.get(`${f}-editor`)||customElements.define(`${f}-editor`,U);var G=window;G.customCards=G.customCards||[];G.customCards.some(i=>i.type===f)||G.customCards.push({type:f,name:"Kroger Restock scanner",description:"Scan or type groceries onto the Kroger Restock list and fix recent additions.",preview:!0,documentationURL:"https://github.com/thrivestorm2/ha-kroger-restock#restock-scanner-card"});
 /*! Bundled license information:
 
 @lit/reactive-element/css-tag.js:

@@ -20,6 +20,10 @@ TO_REDACT_ENTRY = {
     "location_address",
     "zip_code",
     "notify_targets",
+    "tandoor_url",
+    "tandoor_token",
+    "grocy_url",
+    "grocy_api_key",
 }
 # order_ref is the Kroger order number an item was part of.
 TO_REDACT_ITEM = {"note", "image_url", "order_ref"}
@@ -75,6 +79,19 @@ async def async_get_config_entry_diagnostics(
             for o in coordinator.data.orders
         ],
         "seen_emails": len(coordinator.data.seen_emails),
+        "tandoor": {
+            "imported_entries": len(coordinator.data.tandoor.get("entries", {})),
+            "food_links": len(coordinator.data.tandoor.get("food_links", {})),
+            "food_matches": len(coordinator.data.tandoor.get("food_matches", {})),
+            "pending_checkoffs": len(
+                coordinator.data.tandoor.get("pending_checkoffs", [])
+            ),
+            "last_import": coordinator.data.tandoor.get("last_import"),
+            "error": coordinator.data.tandoor.get("last_error"),
+            "pantry_error": coordinator.data.tandoor.get("pantry_error"),
+        },
+        "purchase_tally_size": len(coordinator.data.purchase_tally),
+        "cart_tally_size": len(coordinator.data.cart_tally),
         "items": [
             async_redact_data(item.as_dict(), TO_REDACT_ITEM)
             for item in coordinator.items

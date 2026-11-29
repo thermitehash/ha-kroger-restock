@@ -34,6 +34,7 @@ import voluptuous as vol
 
 from .api import KrogerApiClient, KrogerError, Location
 from .application_credentials import KrogerOAuth2Implementation
+from .connections import ConnectionProblem, GrocyClient, TandoorClient
 from .const import (
     CONF_CART_CHECK,
     CONF_CART_CHECK_DAY,
@@ -42,6 +43,8 @@ from .const import (
     CONF_DEBOUNCE_SECONDS,
     CONF_EXTRA_SENDER_DOMAINS,
     CONF_GIVE_UP_DAYS,
+    CONF_GROCY_KEY,
+    CONF_GROCY_URL,
     CONF_IMAP_ENTRY,
     CONF_IPP_URL,
     CONF_LEAD_TIME_DAYS,
@@ -53,17 +56,23 @@ from .const import (
     CONF_NOTIFY_SCANS,
     CONF_NOTIFY_TARGETS,
     CONF_ORDER_DAYS,
+    CONF_PANTRY_CHECK,
     CONF_PAPER_WIDTH,
     CONF_RECEIPT_HOST,
     CONF_RECEIPT_PORT,
     CONF_SAVE_PDF,
     CONF_STOCK_CHECK_HOURS,
+    CONF_TANDOOR_CHECK_OFF,
+    CONF_TANDOOR_POLL,
+    CONF_TANDOOR_TOKEN,
+    CONF_TANDOOR_URL,
     CONF_ZIP_CODE,
     DEFAULT_CART_CHECK_DAY,
     DEFAULT_CART_CHECK_HOURS,
     DEFAULT_CART_CHECK_TIME,
     DEFAULT_DEBOUNCE_SECONDS,
     DEFAULT_GIVE_UP_DAYS,
+    DEFAULT_GROCY_URL,
     DEFAULT_LEAD_TIME_DAYS,
     DEFAULT_MODALITY,
     DEFAULT_NOTIFY_ORDERS,
@@ -71,8 +80,12 @@ from .const import (
     DEFAULT_RECEIPT_PORT,
     DEFAULT_SAVE_PDF,
     DEFAULT_STOCK_CHECK_HOURS,
+    DEFAULT_TANDOOR_POLL,
+    DEFAULT_TANDOOR_URL,
     DOMAIN,
     MODALITIES,
+    PANTRY_ASK,
+    PANTRY_MODES,
     PAPER_WIDTHS,
     WEEKDAYS,
 )
@@ -343,7 +356,15 @@ class KrogerRestockOptionsFlow(OptionsFlowWithReload):
         """Choose what to change."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["settings", "store", "printing", "orders", "cart_check"],
+            menu_options=[
+                "settings",
+                "store",
+                "printing",
+                "orders",
+                "cart_check",
+                "tandoor",
+                "pantry",
+            ],
         )
 
     async def async_step_settings(
@@ -638,3 +659,130 @@ class KrogerRestockOptionsFlow(OptionsFlowWithReload):
             }
         )
         return self.async_show_form(step_id="cart_check", data_schema=schema)
+
+    async def async_step_tandoor(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Tandoor Recipes connection (optional)."""
+        errors: dict[str, str] = {}
+        current_token = self._get(CONF_TANDOOR_TOKEN, "")
+        if user_input is not None:
+            url = str(user_input.get(CONF_TANDOOR_URL) or "").strip()
+            token = (
+                str(user_input.get(CONF_TANDOOR_TOKEN) or "").strip() or current_token
+            )
+            values = {
+                CONF_TANDOOR_URL: url,
+                CONF_TANDOOR_TOKEN: token if url else "",
+                CONF_TANDOOR_POLL: int(user_input[CONF_TANDOOR_POLL]),
+                CONF_TANDOOR_CHECK_OFF: bool(user_input[CONF_TANDOOR_CHECK_OFF]),
+            }
+            if url:
+                if not token:
+                    errors[CONF_TANDOOR_TOKEN] = "token_required"
+                else:
+                    try:
+                        await TandoorClient(
+                            async_get_clientsession(self.hass), url, token
+                        ).async_validate()
+                    except ConnectionProblem as err:
+                        errors["base"] = err.kind
+            if not errors:
+                return self.async_create_entry(
+                    data={**self.config_entry.options, **values}
+                )
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_TANDOOR_URL,
+                    description={"suggested_value": self._get(CONF_TANDOOR_URL, "")},
+                ): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+                vol.Optional(CONF_TANDOOR_TOKEN): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+                vol.Required(
+                    CONF_TANDOOR_POLL,
+                    default=self._get(CONF_TANDOOR_POLL, DEFAULT_TANDOOR_POLL),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=5,
+                        max=240,
+                        step=5,
+                        unit_of_measurement="min",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_TANDOOR_CHECK_OFF,
+                    default=self._get(CONF_TANDOOR_CHECK_OFF, True),
+                ): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="tandoor",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "example": DEFAULT_TANDOOR_URL,
+                "token_saved": "yes" if current_token else "no",
+            },
+        )
+
+    async def async_step_pantry(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Grocy pantry connection (optional, read-only)."""
+        errors: dict[str, str] = {}
+        current_key = self._get(CONF_GROCY_KEY, "")
+        if user_input is not None:
+            url = str(user_input.get(CONF_GROCY_URL) or "").strip()
+            key = str(user_input.get(CONF_GROCY_KEY) or "").strip() or current_key
+            values = {
+                CONF_GROCY_URL: url,
+                CONF_GROCY_KEY: key if url else "",
+                CONF_PANTRY_CHECK: user_input[CONF_PANTRY_CHECK],
+            }
+            if url:
+                if not key:
+                    errors[CONF_GROCY_KEY] = "key_required"
+                else:
+                    try:
+                        await GrocyClient(
+                            async_get_clientsession(self.hass), url, key
+                        ).async_validate()
+                    except ConnectionProblem as err:
+                        errors["base"] = err.kind
+            if not errors:
+                return self.async_create_entry(
+                    data={**self.config_entry.options, **values}
+                )
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_GROCY_URL,
+                    description={"suggested_value": self._get(CONF_GROCY_URL, "")},
+                ): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+                vol.Optional(CONF_GROCY_KEY): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+                vol.Required(
+                    CONF_PANTRY_CHECK,
+                    default=self._get(CONF_PANTRY_CHECK, PANTRY_ASK),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(PANTRY_MODES),
+                        translation_key=CONF_PANTRY_CHECK,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="pantry",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "example": DEFAULT_GROCY_URL,
+                "key_saved": "yes" if current_key else "no",
+            },
+        )

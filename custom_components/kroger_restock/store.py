@@ -74,6 +74,9 @@ class ListItem:
     received_reported_at: datetime | None = None
     # The Kroger order number this item was part of, once known.
     order_ref: str | None = None
+    # Imported from Tandoor: {food_id, food_name, entries: [{id, amount, unit,
+    # recipe}], grocy_product_id, pantry: {state, text, checked_at, ...}}.
+    tandoor: dict[str, Any] | None = None
 
     @property
     def active(self) -> bool:
@@ -209,6 +212,16 @@ class RestockData:
     lookup_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
     # kroger_restock_received payloads, newest last; kept 14 days.
     received_log: list[dict[str, Any]] = field(default_factory=list)
+    # Tandoor import state: entries (entry ID -> item ID / "ignored"),
+    # food_links (Tandoor food -> Grocy product), food_matches (Tandoor food
+    # -> Kroger product), pending_checkoffs, last import / check / errors.
+    tandoor: dict[str, Any] = field(default_factory=dict)
+    # Long-term purchase tally per Kroger product: {count, first, last,
+    # brand}. No prices, order numbers or per-order quantities.
+    purchase_tally: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Times each Kroger product was added to the cart.
+    cart_tally: dict[str, int] = field(default_factory=dict)
+    tally_backfilled: bool = False
 
 
 MAX_RECENT = 25
@@ -229,6 +242,12 @@ class _VersionedStore(Store[dict[str, Any]]):
             # 1.2 added give_up_snoozed_at to items.
             for item in old_data.get("items", []):
                 item.setdefault("give_up_snoozed_at", None)
+        if old_major_version == 1 and old_minor_version < 9:
+            # 1.9 added Tandoor state and the purchase / cart tallies.
+            old_data.setdefault("tandoor", {})
+            old_data.setdefault("purchase_tally", {})
+            old_data.setdefault("cart_tally", {})
+            old_data.setdefault("tally_backfilled", False)
         if old_major_version == 1 and old_minor_version < 8:
             # 1.8 stops storing email subjects (they contain first names).
             for order in old_data.get("orders", []):
@@ -283,6 +302,10 @@ class RestockStore:
             recent=list(raw.get("recent", [])),
             lookup_cache=dict(raw.get("lookup_cache", {})),
             received_log=list(raw.get("received_log", [])),
+            tandoor=dict(raw.get("tandoor", {})),
+            purchase_tally=dict(raw.get("purchase_tally", {})),
+            cart_tally=dict(raw.get("cart_tally", {})),
+            tally_backfilled=bool(raw.get("tally_backfilled", False)),
         )
 
     async def async_save(self, data: RestockData) -> None:
@@ -309,4 +332,8 @@ class RestockStore:
             "recent": list(data.recent),
             "lookup_cache": dict(data.lookup_cache),
             "received_log": list(data.received_log),
+            "tandoor": dict(data.tandoor),
+            "purchase_tally": dict(data.purchase_tally),
+            "cart_tally": dict(data.cart_tally),
+            "tally_backfilled": data.tally_backfilled,
         }

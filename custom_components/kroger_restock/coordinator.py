@@ -84,6 +84,7 @@ from .const import (
 )
 from .links import PRODUCT_ID, product_id_from_text
 from .matching import match_item
+from .pantry import Decision, packages_for_kroger_size
 from .schedule import check_spacing, in_order_window, next_window_start, waited_too_long
 from .store import (
     MAX_LOOKUP_CACHE,
@@ -228,6 +229,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
     # ------------------------------------------------------------------
     # Setup and persistence
 
+    # Set at setup: the Tandoor / Grocy sync (for its status lines).
+    tandoor: Any = None
+
     async def async_load(self) -> None:
         """Load persisted state, and handle a store change made in the options."""
         self.data = await self._store.async_load()
@@ -256,6 +260,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             self._flag_check_cart(item)
         if interrupted:
             await self._store.async_save(self.data)
+        if not self.data.tally_backfilled:
+            self._backfill_tallies()
+            self._store.async_delay_save(self.data)
 
     async def async_revalidate_store_data(self) -> int:
         """Re-read aisle, price and stock for active items at the current store.
@@ -462,6 +469,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             self.data.received_log = [*self.data.received_log, payload][
                 -MAX_RECEIVED_LOG:
             ]
+            self._tally_purchase(item.product_id, item.brand, payload["received_at"])
             self.hass.bus.async_fire(EVENT_RECEIVED, payload)
         self._prune_received_log()
 
@@ -473,6 +481,71 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             if (at := dt_util.parse_datetime(str(e.get("received_at"))))
             and at >= cutoff
         ]
+
+    def _tally_purchase(
+        self, product_id: str | None, brand: str | None, at: str
+    ) -> None:
+        """Count one purchase (product ID, times, first/last date, brand only)."""
+        if not product_id:
+            return
+        entry = self.data.purchase_tally.get(product_id) or {"count": 0, "first": at}
+        entry["count"] = int(entry.get("count", 0)) + 1
+        entry["first"] = min(str(entry.get("first") or at), at)
+        entry["last"] = max(str(entry.get("last") or at), at)
+        if brand:
+            entry["brand"] = brand
+        self.data.purchase_tally[product_id] = entry
+
+    def _backfill_tallies(self) -> None:
+        """Seed the tallies once from whatever history exists."""
+        counted: set[tuple[str, str]] = set()
+        for row in self.data.received_log:
+            pid, at = row.get("product_id"), str(row.get("received_at") or "")
+            if pid and at:
+                self._tally_purchase(pid, row.get("brand"), at)
+                counted.add((str(row.get("item_id")), at[:10]))
+        for item in self.data.items:
+            if item.product_id and item.pushed_quantity > 0:
+                tally = self.data.cart_tally
+                tally[item.product_id] = int(tally.get(item.product_id, 0)) + 1
+            if (
+                item.status == ItemStatus.RECEIVED
+                and item.product_id
+                and item.received_at
+                and item.cart_pushed_at
+            ):
+                at = item.received_at.isoformat()
+                if (item.id, at[:10]) not in counted:
+                    self._tally_purchase(item.product_id, item.brand, at)
+        self.data.tally_backfilled = True
+
+    def forget_purchase_history(self) -> dict[str, int]:
+        """Clear the purchase and cart tallies (they start again from now)."""
+        counts = {
+            "purchases": len(self.data.purchase_tally),
+            "cart": len(self.data.cart_tally),
+        }
+        self.data.purchase_tally = {}
+        self.data.cart_tally = {}
+        self.data.tally_backfilled = True  # don't rebuild from old records
+        self._changed()
+        return counts
+
+    def size_tandoor_item(self, item: ListItem, product: Product) -> None:
+        """Size a Tandoor item from the Kroger package size, when Grocy gave none."""
+        order = (item.tandoor or {}).get("order")
+        if not order or order.get("packages"):
+            return
+        decision = Decision(
+            "order",
+            packages=0,
+            shortfall=order.get("shortfall"),
+            stock_unit=order.get("stock_unit"),
+            recipe_need=[tuple(p) for p in order.get("recipe_need") or []],
+        )
+        count, how = packages_for_kroger_size(decision, product.size)
+        item.quantity = count
+        order["sized"] = how
 
     def recent_received(self, days: int = RECEIVED_LOG_DAYS) -> dict[str, Any]:
         """Received items of the last ``days`` days, newest first."""
@@ -946,6 +1019,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             item.pending_push = 0
             item.status = ItemStatus.IN_CART
             item.cart_pushed_at = now
+            if item.product_id:
+                tally = self.data.cart_tally
+                tally[item.product_id] = int(tally.get(item.product_id, 0)) + 1
         await self._store.async_save(self.data)
         return None
 
@@ -1173,6 +1249,11 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             },
         )
         self.data.recent = recent[:MAX_RECENT]
+
+    def remember_item(self, item: ListItem, result: str, source: ItemSource) -> None:
+        """Put an item (e.g. imported from Tandoor) at the top of the recent list."""
+        self._remember(ProcessOutcome(ScanResult.IN_CART, item), source)
+        self.data.recent[0]["result"] = result
 
     def recent_items(self) -> list[tuple[dict[str, Any], ListItem]]:
         """Recent entries whose item is still on the list, newest first."""
@@ -1420,10 +1501,21 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             if item.raw_code and not normalize_barcode(item.raw_code).is_plu:
                 # Remember the fix so the next scan of this code just works.
                 self.data.barcode_cache[item.raw_code] = product.product_id
+            if item.tandoor:
+                # Remember the pick for this Tandoor food.
+                matches = self.data.tandoor.setdefault("food_matches", {})
+                matches[str(item.tandoor["food_id"])] = product.product_id
+                self.size_tandoor_item(item, product)
             record = already_in_cart or item.already_in_cart
             existing = self._find_active(product_id=product.product_id)
             if existing is not None and existing is not item:
                 self.data.items.remove(item)
+                if item.tandoor and not existing.tandoor:
+                    # Keep the Tandoor entries (for check-off on receipt).
+                    existing.tandoor = item.tandoor
+                    entries = self.data.tandoor.get("entries", {})
+                    for e in item.tandoor.get("entries", []):
+                        entries[str(e["id"])] = existing.id
                 outcome = await self._recording(
                     record, self._bump_duplicate(existing, item.quantity)
                 )

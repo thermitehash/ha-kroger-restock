@@ -68,13 +68,14 @@ DEFAULT_LEAD_TIME_DAYS: Final = 1
 WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 STORAGE_VERSION: Final = 1
-STORAGE_MINOR_VERSION: Final = 8
+STORAGE_MINOR_VERSION: Final = 9
 
 EVENT_SCANNED: Final = f"{DOMAIN}_scanned"
 EVENT_BACK_IN_STOCK: Final = f"{DOMAIN}_back_in_stock"
 EVENT_ORDER_UPDATE: Final = f"{DOMAIN}_order_update"
 EVENT_RECEIVED: Final = f"{DOMAIN}_received"
 EVENT_UNTRACKED: Final = f"{DOMAIN}_untracked_items"
+EVENT_TANDOOR_IMPORTED: Final = f"{DOMAIN}_tandoor_imported"
 
 # Services
 SERVICE_SCAN_UPC: Final = "scan_upc"
@@ -90,6 +91,33 @@ SERVICE_CART_CHECK: Final = "cart_check"
 SERVICE_SET_QUANTITY: Final = "set_quantity"
 SERVICE_SEARCH_PRODUCTS: Final = "search_products"
 SERVICE_LOOKUP_PRODUCT: Final = "lookup_product"
+SERVICE_IMPORT_TANDOOR: Final = "import_tandoor"
+SERVICE_LINK_PANTRY: Final = "link_pantry"
+SERVICE_PANTRY_DECISION: Final = "pantry_decision"
+SERVICE_SEARCH_PANTRY: Final = "search_pantry"
+SERVICE_FORGET_HISTORY: Final = "forget_purchase_history"
+ATTR_GROCY_PRODUCT_ID: Final = "grocy_product_id"
+ATTR_DECISION: Final = "decision"
+DECISION_ORDER: Final = "order"
+DECISION_SKIP: Final = "skip"
+DECISION_HAVE_IT: Final = "have_it"
+PANTRY_DECISIONS: Final = (DECISION_ORDER, DECISION_SKIP, DECISION_HAVE_IT)
+
+# Tandoor Recipes / Grocy (options)
+CONF_TANDOOR_URL: Final = "tandoor_url"
+CONF_TANDOOR_TOKEN: Final = "tandoor_token"
+CONF_TANDOOR_POLL: Final = "tandoor_poll_minutes"
+CONF_TANDOOR_CHECK_OFF: Final = "tandoor_check_off"
+CONF_GROCY_URL: Final = "grocy_url"
+CONF_GROCY_KEY: Final = "grocy_api_key"
+CONF_PANTRY_CHECK: Final = "pantry_check"
+PANTRY_OFF: Final = "off"
+PANTRY_ASK: Final = "ask"
+PANTRY_AUTO: Final = "auto"
+PANTRY_MODES: Final = (PANTRY_OFF, PANTRY_ASK, PANTRY_AUTO)
+DEFAULT_TANDOOR_POLL: Final = 15
+DEFAULT_TANDOOR_URL: Final = "http://db21ed7f-tandoor-recipes"
+DEFAULT_GROCY_URL: Final = "http://a0d7b954-grocy"
 SERVICE_RECENT_RECEIVED: Final = "recent_received"
 ATTR_DAYS: Final = "days"
 LOOKUP_CACHE_DAYS: Final = 7
@@ -135,6 +163,13 @@ class ItemStatus(StrEnum):
     # A push was interrupted (restart, crash, timeout): it may or may not be
     # in the Kroger cart. The user confirms, pushes again, or removes it.
     CHECK_CART = "check_cart"
+    # Imported from Tandoor, and the pantry (Grocy) has enough.
+    IN_PANTRY = "in_pantry"
+    # Imported from Tandoor; amounts can't be compared (or Grocy didn't
+    # answer) and the pantry has some: Order / Skip / Have it.
+    CHECK_PANTRY = "check_pantry"
+    # Imported from Tandoor; no Grocy product linked yet.
+    LINK_PANTRY = "link_pantry"
 
 
 ACTIVE_STATUSES: Final = frozenset(
@@ -146,7 +181,15 @@ ACTIVE_STATUSES: Final = frozenset(
         ItemStatus.IN_CART,
         ItemStatus.PUSHING,
         ItemStatus.CHECK_CART,
+        ItemStatus.IN_PANTRY,
+        ItemStatus.CHECK_PANTRY,
+        ItemStatus.LINK_PANTRY,
     }
+)
+
+# Items waiting for the user to decide something.
+DECISION_STATUSES: Final = frozenset(
+    {ItemStatus.NEEDS_REVIEW, ItemStatus.CHECK_PANTRY, ItemStatus.LINK_PANTRY}
 )
 
 CHECK_CART_CONFIRM: Final = "confirm"
@@ -164,6 +207,7 @@ class ItemSource(StrEnum):
     MANUAL = "manual"
     ASSIST = "assist"
     CARD = "card"
+    TANDOOR = "tandoor"
 
 
 class ScanResult(StrEnum):

@@ -1,0 +1,1056 @@
+"""Tandoor import, pantry check (Grocy), Kroger matching, check-offs."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
+
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+)
+
+from custom_components.kroger_restock.connections import ConnectionProblem
+from custom_components.kroger_restock.const import DOMAIN, ItemStatus
+
+from .helpers import FakeKrogerApi, make_product
+
+DECISIONS = "sensor.kroger_test_store_waiting_on_a_decision"
+
+
+class FakeTandoor:
+    """Tandoor 2.7.8 API shapes (snake_case JSON)."""
+
+    def __init__(self) -> None:
+        self.entries: list[dict[str, Any]] = []
+        self.foods: dict[int, dict[str, Any]] = {}
+        self.conversions: dict[int, list[dict[str, Any]]] = {}
+        self.checked: list[int] = []
+        self.down = False
+        self._next = 100
+
+    def add(
+        self,
+        food_id: int,
+        food: str,
+        amount: float,
+        unit: str = "",
+        recipe: str | None = None,
+        **extra: Any,
+    ) -> int:
+        self._next += 1
+        self.foods.setdefault(
+            food_id, {"id": food_id, "name": food, "ignore_shopping": False}
+        )
+        self.entries.append(
+            {
+                "id": self._next,
+                "food": {"id": food_id, "name": food, "plural_name": None},
+                "unit": {"id": 1, "name": unit} if unit else None,
+                "amount": amount,
+                "checked": False,
+                "list_recipe_data": (
+                    {
+                        "id": 1,
+                        "name": recipe,
+                        "recipe_data": {"name": recipe},
+                        "servings": 2,
+                    }
+                    if recipe
+                    else None
+                ),
+                "delay_until": None,
+                **extra,
+            }
+        )
+        return self._next
+
+    def _check(self) -> None:
+        if self.down:
+            raise ConnectionProblem("cannot_connect")
+
+    async def async_entries(self) -> list[dict[str, Any]]:
+        self._check()
+        return [dict(e) for e in self.entries]
+
+    async def async_food(self, food_id: int) -> dict[str, Any]:
+        self._check()
+        return self.foods[food_id]
+
+    async def async_conversions(self, food_id: int) -> list[dict[str, Any]]:
+        self._check()
+        return self.conversions.get(food_id, [])
+
+    async def async_check_off(self, entry_id: int) -> None:
+        self._check()
+        self.checked.append(entry_id)
+        for e in self.entries:
+            if e["id"] == entry_id:
+                e["checked"] = True
+
+    async def async_retry(self) -> None:  # pragma: no cover - not used
+        return None
+
+
+class FakeGrocy:
+    """Grocy 4.7.1 read endpoints. Records every call; has no write methods."""
+
+    def __init__(self) -> None:
+        self.products: list[dict[str, Any]] = []
+        self.units = {
+            1: {"id": 1, "name": "Pound"},
+            2: {"id": 2, "name": "Bag"},
+            3: {"id": 3, "name": "Piece"},
+        }
+        self.details: dict[int, dict[str, Any]] = {}
+        self.stock: dict[int, list[dict[str, Any]]] = {}
+        self.conv: dict[int, list[dict[str, Any]]] = {}
+        self.barcodes: dict[int, list[str]] = {}
+        self.calls: list[str] = []
+        self.down = False
+
+    def product(
+        self,
+        pid: int,
+        name: str,
+        stock_qu: int = 1,
+        purchase_qu: int | None = None,
+        factor: float = 1.0,
+        **extra: Any,
+    ) -> None:
+        self.products.append(
+            {
+                "id": pid,
+                "name": name,
+                "qu_id_stock": stock_qu,
+                "qu_id_purchase": purchase_qu or stock_qu,
+            }
+        )
+        self.details[pid] = {
+            "product": {
+                "id": pid,
+                "name": name,
+                "qu_id_stock": stock_qu,
+                "qu_id_purchase": purchase_qu or stock_qu,
+                **extra,
+            },
+            "quantity_unit_stock": self.units[stock_qu],
+            "default_quantity_unit_purchase": self.units[purchase_qu or stock_qu],
+            "qu_conversion_factor_purchase_to_stock": factor,
+        }
+
+    def _check(self, name: str) -> None:
+        self.calls.append(name)
+        if self.down:
+            raise ConnectionProblem("cannot_connect")
+
+    async def async_products(self) -> list[dict[str, Any]]:
+        self._check("GET /objects/products")
+        return list(self.products)
+
+    async def async_quantity_units(self) -> dict[int, dict[str, Any]]:
+        self._check("GET /objects/quantity_units")
+        return self.units
+
+    async def async_product(self, pid: int) -> dict[str, Any]:
+        self._check(f"GET /stock/products/{pid}")
+        return self.details[pid]
+
+    async def async_entries(self, pid: int) -> list[dict[str, Any]]:
+        self._check(f"GET /stock/products/{pid}/entries")
+        return self.stock.get(pid, [])
+
+    async def async_conversions(self, pid: int) -> list[dict[str, Any]]:
+        self._check("GET /objects/quantity_unit_conversions_resolved")
+        return self.conv.get(pid, [])
+
+    async def async_barcodes(self, pid: int) -> list[str]:
+        self._check("GET /objects/product_barcodes")
+        return self.barcodes.get(pid, [])
+
+
+@pytest.fixture
+def tandoor() -> FakeTandoor:
+    return FakeTandoor()
+
+
+@pytest.fixture
+def grocy() -> FakeGrocy:
+    return FakeGrocy()
+
+
+@pytest.fixture
+async def connected(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+):  # type: ignore[no-untyped-def]
+    with (
+        patch(
+            "custom_components.kroger_restock.tandoor_sync.TandoorClient",
+            return_value=tandoor,
+        ),
+        patch(
+            "custom_components.kroger_restock.tandoor_sync.GrocyClient",
+            return_value=grocy,
+        ),
+    ):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={
+                **setup_integration.options,
+                "tandoor_url": "http://tandoor.local",
+                "tandoor_token": "tandoor-secret-token",
+                "grocy_url": "http://grocy.local",
+                "grocy_api_key": "grocy-secret-key",
+                "pantry_check": "ask",
+            },
+        )
+        yield setup_integration
+
+
+def items(entry: MockConfigEntry) -> list:  # type: ignore[type-arg]
+    return entry.runtime_data.coordinator.items
+
+
+def by_name(entry: MockConfigEntry, name: str):  # type: ignore[no-untyped-def]
+    return next(i for i in items(entry) if i.tandoor and i.tandoor["food_name"] == name)
+
+
+async def run_import(hass: HomeAssistant) -> dict[str, int]:
+    return await hass.services.async_call(
+        DOMAIN, "import_tandoor", {}, blocking=True, return_response=True
+    )
+
+
+async def call(hass: HomeAssistant, service: str, **data: Any) -> dict[str, Any]:
+    return await hass.services.async_call(
+        DOMAIN, service, data, blocking=True, return_response=True
+    )
+
+
+def kroger_products(fake_api: FakeKrogerApi) -> None:
+    flours = [
+        make_product(
+            "0000000000101", "Kroger All Purpose Flour", brand="Kroger", size="5 lb"
+        ),
+        make_product(
+            "0000000000102",
+            "Gold Medal All Purpose Flour",
+            brand="Gold Medal",
+            size="5 lb",
+        ),
+    ]
+    for p in flours:
+        fake_api.add(p)
+    fake_api.search_results["flour"] = flours
+    eggs = make_product("0000000000201", "Large Eggs", brand="Kroger", size="12 ct")
+    fake_api.add(eggs)
+    fake_api.search_results["eggs"] = [eggs]
+    butter = make_product(
+        "0000000000301", "Salted Butter", brand="Kroger", size="16 oz"
+    )
+    fake_api.add(butter)
+    fake_api.search_results["butter"] = [butter]
+
+
+# ---------------------------------------------------------------------------
+# Import
+
+
+async def test_import_combines_entries_per_food(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    tandoor.add(1, "Flour", 2, "cups", "Banana bread")
+    tandoor.add(1, "Flour", 1, "cup", "Muffins")
+    tandoor.add(2, "Eggs", 3)
+    events = async_capture_events(hass, f"{DOMAIN}_tandoor_imported")
+    counts = await run_import(hass)
+    await hass.async_block_till_done()
+    flour = by_name(connected, "Flour")
+    assert len(flour.tandoor["entries"]) == 2
+    assert flour.tandoor["note"] == "2 cups · Banana bread; 1 cup · Muffins"
+    assert flour.status is ItemStatus.NEEDS_REVIEW  # 2 Kroger results, no history
+    eggs = by_name(connected, "Eggs")
+    assert eggs.status is ItemStatus.IN_CART  # one confident result
+    assert eggs.source == "tandoor"
+    assert counts == {"imported": 2, "in_pantry": 0, "ordered": 1, "waiting": 1}
+    assert events[0].data["imported"] == 2
+    assert grocy.calls == []  # pantry check off: Grocy not read
+
+
+async def test_repoll_never_duplicates_and_removed_item_stays_removed(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    await run_import(hass)
+    assert len([i for i in items(connected) if i.tandoor]) == 1
+    eggs = by_name(connected, "Eggs")
+    await connected.runtime_data.coordinator.async_delete([eggs.id])
+    await run_import(hass)
+    assert [i for i in items(connected) if i.tandoor] == []  # not re-added
+    tandoor.add(2, "Eggs", 6)  # a new Tandoor entry for the same food
+    await run_import(hass)
+    assert [
+        i.tandoor["entries"][0]["amount"] for i in items(connected) if i.tandoor
+    ] == [6]
+
+
+async def test_ignored_checked_and_snoozed_entries_are_skipped(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    tandoor.add(9, "Salt", 1, "tsp")
+    tandoor.foods[9]["ignore_shopping"] = True
+    tandoor.add(2, "Eggs", 3, checked=True)
+    later = (dt_util.utcnow() + timedelta(days=2)).isoformat()
+    tandoor.add(3, "Butter", 1, delay_until=later)
+    counts = await run_import(hass)
+    assert counts["imported"] == 0
+    assert [i for i in items(connected) if i.tandoor] == []
+
+
+# ---------------------------------------------------------------------------
+# Pantry check
+
+
+def flour_in_grocy(
+    grocy: FakeGrocy,
+    have: float,
+    *,
+    factor: float = 2.0,
+    best_before: str = "2999-12-31",
+) -> None:
+    grocy.product(
+        10, "Flour", stock_qu=1, purchase_qu=2, factor=factor
+    )  # stock in lb, bag = 2 lb
+    grocy.stock[10] = (
+        [{"amount": have, "best_before_date": best_before, "open": 0}] if have else []
+    )
+    grocy.conv[10] = [
+        {"product_id": 10, "from_qu_id": 4, "to_qu_id": 1, "factor": 0.25}
+    ]
+    grocy.units[4] = {"id": 4, "name": "Cup"}
+
+
+async def test_pantry_has_enough_orders_nothing(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=3)
+    tandoor.add(1, "Flour", 1, "lb", "Bread")
+    counts = await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.IN_PANTRY
+    assert flour.tandoor["pantry"]["text"] == "In pantry (have 3 lb, need 1 lb)"
+    assert counts["in_pantry"] == 1
+    assert fake_api.cart_calls == []
+    assert tandoor.checked == []  # left unchecked in Tandoor
+    assert all(c.startswith("GET ") for c in grocy.calls)  # Grocy is only read
+
+
+async def test_shortfall_with_conversion_orders_the_right_number_of_packages(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=0.5)  # 0.5 lb in stock
+    grocy.barcodes[10] = []
+    # Need 12 cups = 3 lb (Grocy: 1 cup = 0.25 lb) -> short 2.5 lb -> 2 bags of 2 lb
+    tandoor.add(1, "Flour", 12, "cups", "Bread")
+    connected.runtime_data.coordinator.data.tandoor["food_matches"] = {
+        "1": "0000000000101"
+    }
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.tandoor["pantry"]["text"] == "Short 2.5 lb → 2 Bags"
+    assert flour.status is ItemStatus.IN_CART
+    assert flour.quantity == 2
+    assert fake_api.cart_lines == [("0000000000101", 2)]
+
+
+async def test_no_conversion_and_empty_pantry_orders_one_package(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(20, "Butter", stock_qu=3)  # stock in pieces, no conversion for sticks
+    tandoor.add(3, "Butter", 2, "sticks")
+    await run_import(hass)
+    butter = by_name(connected, "Butter")
+    assert butter.status is ItemStatus.IN_CART
+    assert butter.quantity == 1
+    assert fake_api.cart_lines == [("0000000000301", 1)]
+
+
+async def test_no_conversion_and_some_stock_waits_then_order_or_skip(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(20, "Butter", stock_qu=3)
+    grocy.stock[20] = [{"amount": 1, "best_before_date": "2999-12-31", "open": 0}]
+    tandoor.add(3, "Butter", 2, "sticks", "Cookies")
+    await run_import(hass)
+    butter = by_name(connected, "Butter")
+    assert butter.status is ItemStatus.CHECK_PANTRY
+    assert (
+        butter.tandoor["pantry"]["text"]
+        == "Check pantry: have 1 Butter, recipe needs 2 sticks"
+    )
+    assert butter.tandoor["pantry"]["checked_at"]
+    assert fake_api.cart_calls == []
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).state == "1"
+    result = await call(hass, "pantry_decision", item_id=butter.id, decision="order")
+    assert result["result"] == "ordered"
+    assert fake_api.cart_lines == [("0000000000301", 1)]
+
+
+async def test_skip_removes_and_is_not_reimported(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(20, "Butter", stock_qu=3)
+    grocy.stock[20] = [{"amount": 1, "best_before_date": "2999-12-31", "open": 0}]
+    tandoor.add(3, "Butter", 2, "sticks")
+    await run_import(hass)
+    butter = by_name(connected, "Butter")
+    await call(hass, "pantry_decision", item_id=butter.id, decision="skip")
+    await run_import(hass)
+    assert [i for i in items(connected) if i.tandoor] == []
+    assert tandoor.checked == []
+
+
+async def test_expired_stock_is_not_counted(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=5, best_before="2020-01-01")  # all past its date
+    connected.runtime_data.coordinator.data.tandoor["food_matches"] = {
+        "1": "0000000000101"
+    }
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.IN_CART
+    assert flour.tandoor["pantry"]["text"].startswith("Short 1 lb")
+
+
+async def test_grocy_down_waits_and_never_orders_silently(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=3)
+    grocy.down = True
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.CHECK_PANTRY
+    assert flour.tandoor["pantry"]["text"].startswith("Pantry unavailable")
+    assert fake_api.cart_calls == []
+    grocy.down = False  # next poll checks again
+    await run_import(hass)
+    assert by_name(connected, "Flour").status is ItemStatus.IN_PANTRY
+
+
+async def test_unlinked_food_waits_and_link_is_remembered(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=3)
+    grocy.products[0]["name"] = "AP Flour (Kroger)"  # no name match
+    grocy.details[10]["product"]["name"] = "AP Flour (Kroger)"
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.LINK_PANTRY
+    found = await call(hass, "search_pantry", query="flour")
+    assert found["products"][0]["id"] == 10
+    await call(hass, "link_pantry", item_id=flour.id, grocy_product_id=10)
+    assert by_name(connected, "Flour").status is ItemStatus.IN_PANTRY
+    assert connected.runtime_data.coordinator.data.tandoor["food_links"] == {"1": 10}
+
+
+async def test_name_match_links_automatically(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(30, "Large Eggs", stock_qu=3)
+    grocy.stock[30] = [{"amount": 12, "best_before_date": "2999-12-31", "open": 0}]
+    tandoor.add(2, "large egg", 3)  # normalised match: "egg large"
+    await run_import(hass)
+    assert by_name(connected, "large egg").status is ItemStatus.IN_PANTRY
+
+
+# ---------------------------------------------------------------------------
+# Matching and history
+
+
+async def test_choice_is_remembered_for_the_food(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.NEEDS_REVIEW
+    assert not any(
+        c["recommended"] for c in flour.candidates
+    )  # no history: nothing preselected
+    await call(hass, "resolve_item", item_id=flour.id, product_id="0000000000102")
+    coordinator = connected.runtime_data.coordinator
+    assert coordinator.data.tandoor["food_matches"] == {"1": "0000000000102"}
+    await coordinator.async_set_received(flour.id)
+    tandoor.add(1, "Flour", 2, "lb")
+    await run_import(hass)
+    again = [
+        i for i in items(connected) if i.tandoor and i.status is ItemStatus.IN_CART
+    ]
+    assert [i.product_id for i in again] == ["0000000000102"]  # no review this time
+
+
+async def test_history_recommendation_and_auto_use(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    coordinator = connected.runtime_data.coordinator
+    coordinator.data.purchase_tally = {
+        "0000000000102": {"count": 3, "first": "2026-06-01", "last": "2026-10-12"}
+    }
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.NEEDS_REVIEW  # "off" mode: waits for the tap
+    first = flour.candidates[0]
+    assert first["product_id"] == "0000000000102"  # beats Kroger's first result
+    assert first["recommended"] is True
+    assert first["reason"] == "Bought 3× · last Oct 12"
+    # Automatic mode + bought 3 times + in stock -> used without a tap.
+    await coordinator.async_delete([flour.id])
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "auto"}
+    )
+    grocy.product(10, "Flour", stock_qu=1)  # empty pantry
+    tandoor.add(1, "Flour", 2, "lb")
+    await run_import(hass)
+    auto = [i for i in items(connected) if i.tandoor and i.status is ItemStatus.IN_CART]
+    assert [i.product_id for i in auto] == ["0000000000102"]
+
+
+async def test_grocy_barcode_is_a_match_key(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=0)
+    grocy.barcodes[10] = ["000000001029"]  # UPC-A of 0000000000102
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.IN_CART
+    assert flour.product_id == "0000000000102"
+
+
+# ---------------------------------------------------------------------------
+# Back to Tandoor
+
+
+async def test_check_off_on_received_and_have_it(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    eggs_entry = tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    eggs = by_name(connected, "Eggs")
+    assert tandoor.checked == []  # in the cart alone doesn't check it off
+    await connected.runtime_data.coordinator.async_mark_cart_received()
+    await hass.async_block_till_done()
+    assert tandoor.checked == [eggs_entry]
+    # "Have it" (pantry has enough) checks off and removes.
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "ask"}
+    )
+    flour_in_grocy(grocy, have=3)
+    flour_entry = tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    await call(hass, "pantry_decision", item_id=flour.id, decision="have_it")
+    assert flour_entry in tandoor.checked
+    assert all(i.id != flour.id for i in items(connected))
+    assert eggs.id  # unused
+
+
+async def test_tandoor_down_is_retried_and_never_blocks_kroger(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "off"}
+    )
+    entry = tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    tandoor.down = True
+    coordinator = connected.runtime_data.coordinator
+    await coordinator.async_mark_cart_received()  # Kroger side still works
+    await hass.async_block_till_done()
+    assert by_name(connected, "Eggs").status is ItemStatus.RECEIVED
+    assert coordinator.data.tandoor["pending_checkoffs"] == [entry]
+    counts = await run_import(hass)
+    assert counts["imported"] == 0
+    assert coordinator.data.tandoor["last_error"] == "cannot_connect"
+    tandoor.down = False
+    await run_import(hass)
+    assert tandoor.checked == [entry]
+    assert coordinator.data.tandoor["pending_checkoffs"] == []
+
+
+async def test_check_off_can_be_turned_off(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected,
+        options={
+            **connected.options,
+            "pantry_check": "off",
+            "tandoor_check_off": False,
+        },
+    )
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    await connected.runtime_data.coordinator.async_mark_cart_received()
+    await hass.async_block_till_done()
+    assert tandoor.checked == []
+
+
+# ---------------------------------------------------------------------------
+# Purchase tally
+
+
+async def test_tally_survives_the_received_log_purge_and_forget_clears_it(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    fake_api: FakeKrogerApi,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    kroger_products(fake_api)
+    coordinator = connected.runtime_data.coordinator
+    eggs = await call(hass, "scan_upc", product_id="0000000000201")
+    await coordinator.async_set_received(eggs["item_id"])
+    tally = coordinator.data.purchase_tally["0000000000201"]
+    assert tally["count"] == 1 and tally["first"] == tally["last"]
+    assert set(tally) <= {
+        "count",
+        "first",
+        "last",
+        "brand",
+    }  # no prices or order numbers
+    assert coordinator.data.cart_tally["0000000000201"] == 1
+    # Kept across a restart...
+    await hass.config_entries.async_reload(connected.entry_id)
+    await hass.async_block_till_done()
+    coordinator = connected.runtime_data.coordinator
+    assert coordinator.data.purchase_tally["0000000000201"]["count"] == 1
+    # ...and after the 14-day received log has forgotten the item.
+    freezer.tick(timedelta(days=20))
+    assert (await call(hass, "recent_received"))["items"] == []
+    assert coordinator.data.purchase_tally["0000000000201"]["count"] == 1
+    await call(hass, "forget_purchase_history")
+    assert coordinator.data.purchase_tally == {}
+    assert coordinator.data.cart_tally == {}
+
+
+async def test_tally_backfilled_once_from_existing_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, fake_api: FakeKrogerApi
+) -> None:
+    kroger_products(fake_api)
+    coordinator = setup_integration.runtime_data.coordinator
+    eggs = await call(hass, "scan_upc", product_id="0000000000201")
+    await coordinator.async_set_received(eggs["item_id"])
+    # Pretend this predates the tally (an older install).
+    coordinator.data.purchase_tally = {}
+    coordinator.data.cart_tally = {}
+    coordinator.data.tally_backfilled = False
+    await coordinator.async_flush()
+    await coordinator._store.async_save(coordinator.data)
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    coordinator = setup_integration.runtime_data.coordinator
+    assert coordinator.data.purchase_tally["0000000000201"]["count"] == 1
+    assert coordinator.data.cart_tally["0000000000201"] == 1
+    assert coordinator.data.tally_backfilled is True
+
+
+# ---------------------------------------------------------------------------
+# Sensor and diagnostics
+
+
+async def test_decision_sensor_and_status_lines(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=3)
+    grocy.products[0]["name"] = "Something else"
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(DECISIONS)
+    assert state.state == "1"
+    assert state.attributes["pantry_link"] == 1
+    assert state.attributes["tandoor"]["last_counts"]["waiting"] == 1
+    assert state.attributes["grocy"]["pantry_check"] == "ask"
+    text = str(dict(state.attributes))
+    for secret in (
+        "tandoor.local",
+        "grocy.local",
+        "tandoor-secret-token",
+        "grocy-secret-key",
+    ):
+        assert secret not in text
+
+
+async def test_diagnostics_hide_connection_settings(
+    hass: HomeAssistant, connected: MockConfigEntry, hass_client
+) -> None:
+    from pytest_homeassistant_custom_component.components.diagnostics import (
+        get_diagnostics_for_config_entry,
+    )
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, connected)
+    text = str(diagnostics)
+    for secret in (
+        "tandoor.local",
+        "grocy.local",
+        "tandoor-secret-token",
+        "grocy-secret-key",
+    ):
+        assert secret not in text
+    assert diagnostics["entry"]["options"]["tandoor_token"] == "**REDACTED**"
+
+
+# ---------------------------------------------------------------------------
+# Settings steps
+
+
+async def open_step(
+    hass: HomeAssistant, entry: MockConfigEntry, step: str
+) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+
+
+class _Validator:
+    def __init__(
+        self, problem: ConnectionProblem | None = None, version: str = "4.7.1"
+    ) -> None:
+        self.problem = problem
+        self.version = version
+        self.args: tuple = ()
+
+    def __call__(self, *args: Any) -> _Validator:
+        self.args = args
+        return self
+
+    async def async_validate(self) -> str:
+        if self.problem:
+            raise self.problem
+        return self.version
+
+
+@pytest.mark.parametrize(
+    ("problem", "error"),
+    [
+        (ConnectionProblem("invalid_auth"), "invalid_auth"),
+        (ConnectionProblem("invalid_url"), "invalid_url"),
+        (ConnectionProblem("cannot_connect"), "cannot_connect"),
+    ],
+)
+async def test_tandoor_step_shows_clear_errors(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    problem: ConnectionProblem,
+    error: str,
+) -> None:
+    result = await open_step(hass, setup_integration, "tandoor")
+    assert result["step_id"] == "tandoor"
+    with patch(
+        "custom_components.kroger_restock.config_flow.TandoorClient",
+        _Validator(problem),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "tandoor_url": "http://db21ed7f-tandoor-recipes",
+                "tandoor_token": "tok",
+                "tandoor_poll_minutes": 15,
+                "tandoor_check_off": True,
+            },
+        )
+    assert result["errors"] == {"base": error}
+
+
+async def test_tandoor_step_saves_and_keeps_the_token(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    validator = _Validator()
+    with patch("custom_components.kroger_restock.config_flow.TandoorClient", validator):
+        result = await open_step(hass, setup_integration, "tandoor")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "tandoor_url": " http://db21ed7f-tandoor-recipes ",
+                "tandoor_token": "tok",
+                "tandoor_poll_minutes": 30,
+                "tandoor_check_off": False,
+            },
+        )
+        assert result["type"] == "create_entry"
+        await hass.async_block_till_done()
+        assert (
+            setup_integration.options["tandoor_url"]
+            == "http://db21ed7f-tandoor-recipes"
+        )
+        assert setup_integration.options["tandoor_token"] == "tok"
+        # Editing again with the token field empty keeps the saved token.
+        result = await open_step(hass, setup_integration, "tandoor")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "tandoor_url": "http://db21ed7f-tandoor-recipes",
+                "tandoor_poll_minutes": 15,
+                "tandoor_check_off": True,
+            },
+        )
+        await hass.async_block_till_done()
+    assert setup_integration.options["tandoor_token"] == "tok"
+    assert validator.args[2] == "tok"
+
+
+async def test_tandoor_step_needs_a_token_and_can_disconnect(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_step(hass, setup_integration, "tandoor")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "tandoor_url": "http://t",
+            "tandoor_poll_minutes": 15,
+            "tandoor_check_off": True,
+        },
+    )
+    assert result["errors"] == {"tandoor_token": "token_required"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"tandoor_url": "", "tandoor_poll_minutes": 15, "tandoor_check_off": True},
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert setup_integration.options["tandoor_url"] == ""
+
+
+async def test_pantry_step(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_step(hass, setup_integration, "pantry")
+    assert result["step_id"] == "pantry"
+    with patch(
+        "custom_components.kroger_restock.config_flow.GrocyClient",
+        _Validator(ConnectionProblem("invalid_auth")),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "grocy_url": "http://a0d7b954-grocy",
+                "grocy_api_key": "bad",
+                "pantry_check": "ask",
+            },
+        )
+    assert result["errors"] == {"base": "invalid_auth"}
+    with patch(
+        "custom_components.kroger_restock.config_flow.GrocyClient", _Validator()
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "grocy_url": "http://a0d7b954-grocy",
+                "grocy_api_key": "good",
+                "pantry_check": "auto",
+            },
+        )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert setup_integration.options["pantry_check"] == "auto"
+    assert setup_integration.options["grocy_api_key"] == "good"
+
+
+async def test_clients_reject_a_bad_address() -> None:
+    from custom_components.kroger_restock.connections import GrocyClient, TandoorClient
+
+    with pytest.raises(ConnectionProblem) as err:
+        TandoorClient(None, "db21ed7f-tandoor-recipes", "t")  # type: ignore[arg-type]
+    assert err.value.kind == "invalid_url"
+    with pytest.raises(ConnectionProblem):
+        GrocyClient(None, "ftp://grocy", "k")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# The HTTP clients themselves (paths, headers, paging, errors)
+
+
+async def test_tandoor_client_requests(hass: HomeAssistant, aioclient_mock) -> None:
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.kroger_restock.connections import TandoorClient
+
+    base = "http://db21ed7f-tandoor-recipes"
+    aioclient_mock.get(
+        f"{base}/api/shopping-list-entry/?page=1&page_size=100",
+        json={
+            "count": 2,
+            "next": f"{base}/api/shopping-list-entry/?page=2",
+            "results": [{"id": 1}],
+        },
+    )
+    aioclient_mock.get(
+        f"{base}/api/shopping-list-entry/?page=2&page_size=100",
+        json={"count": 2, "next": None, "results": [{"id": 2}]},
+    )
+    aioclient_mock.patch(
+        f"{base}/api/shopping-list-entry/7/", json={"id": 7, "checked": True}
+    )
+    aioclient_mock.get(f"{base}/api/food/5/", json={"id": 5, "ignore_shopping": True})
+    client = TandoorClient(async_get_clientsession(hass), base + "/", "tok")
+    assert [e["id"] for e in await client.async_entries()] == [1, 2]
+    await client.async_check_off(7)
+    assert (await client.async_food(5))["ignore_shopping"] is True
+    method, _url, data, headers = aioclient_mock.mock_calls[2]
+    assert method == "PATCH"
+    assert data == {"checked": True}
+    assert headers["Authorization"] == "Bearer tok"
+
+
+async def test_grocy_client_requests_and_errors(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.kroger_restock.connections import GrocyClient
+
+    base = "http://a0d7b954-grocy"
+    aioclient_mock.get(
+        f"{base}/api/system/info",
+        json={"grocy_version": {"Version": "4.7.1", "ReleaseDate": "2026-09-04"}},
+    )
+    aioclient_mock.get(f"{base}/api/stock/products/3/entries", json=[{"amount": 2}])
+    client = GrocyClient(async_get_clientsession(hass), base, "key")
+    assert await client.async_validate() == "4.7.1"
+    assert await client.async_entries(3) == [{"amount": 2}]
+    assert aioclient_mock.mock_calls[0][3]["GROCY-API-KEY"] == "key"
+    assert all(call[0] == "GET" for call in aioclient_mock.mock_calls)  # read-only
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{base}/api/system/info", status=401)
+    with pytest.raises(ConnectionProblem) as err:
+        await client.async_validate()
+    assert err.value.kind == "invalid_auth"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{base}/api/system/info", text="<html>Not Grocy</html>")
+    with pytest.raises(ConnectionProblem) as err:
+        await client.async_validate()
+    assert err.value.kind == "invalid_url"

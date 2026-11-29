@@ -19,12 +19,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import KrogerConfigEntry
-from .const import DOMAIN, ItemStatus
+from .const import DECISION_STATUSES, DOMAIN, ItemStatus
 from .coordinator import KrogerRestockCoordinator
 from .entity import KrogerRestockEntity
 from .order_email import OrderStatus
 from .orders import current_order
 from .store import ListItem
+from .tandoor_sync import pantry_checked_label
 from .todo import item_summary, status_line
 
 PARALLEL_UPDATES = 0
@@ -74,6 +75,7 @@ async def async_setup_entry(
             KrogerOrderSensor(coordinator),
             KrogerRecentSensor(coordinator),
             KrogerUntrackedSensor(coordinator),
+            KrogerDecisionSensor(coordinator),
         ]
     )
 
@@ -224,8 +226,10 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
         todo = er.async_get(self.hass).async_get_entity_id(
             "todo", DOMAIN, f"{coordinator.config_entry.entry_id}_todo"
         )
+        sync = coordinator.tandoor
         return {
             "items": items,
+            "connections": sync.status() if sync else None,
             "needs_fix": needs_fix,
             "needs_fix_count": len(needs_fix),
             "config_entry_id": coordinator.config_entry.entry_id,
@@ -233,7 +237,12 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
         }
 
 
-FIX_STATUSES = (ItemStatus.NEEDS_REVIEW, ItemStatus.UNMATCHED)
+FIX_STATUSES = (
+    ItemStatus.NEEDS_REVIEW,
+    ItemStatus.UNMATCHED,
+    ItemStatus.CHECK_PANTRY,
+    ItemStatus.LINK_PANTRY,
+)
 
 
 def _card_row(item: ListItem, push_date: Any) -> dict[str, object]:
@@ -250,6 +259,21 @@ def _card_row(item: ListItem, push_date: Any) -> dict[str, object]:
         "image_url": item.image_url,
         # Possible matches for the card's Fix pop-up.
         "candidates": list(item.candidates) if item.status in FIX_STATUSES else [],
+        "tandoor": _tandoor_row(item),
+    }
+
+
+def _tandoor_row(item: ListItem) -> dict[str, object] | None:
+    """Describe an item imported from Tandoor, for the card."""
+    if not item.tandoor:
+        return None
+    pantry = item.tandoor.get("pantry") or {}
+    return {
+        "note": item.tandoor.get("note"),
+        "pantry": pantry.get("text"),
+        "pantry_state": pantry.get("state"),
+        "checked": pantry_checked_label(item),
+        "food": item.tandoor.get("food_name"),
     }
 
 
@@ -292,3 +316,39 @@ class KrogerUntrackedSensor(KrogerRestockEntity, SensorEntity):
             if order.completed_at
             else None,
         }
+
+
+class KrogerDecisionSensor(KrogerRestockEntity, SensorEntity):
+    """Items waiting on a decision: product choice, pantry link, check pantry."""
+
+    _attr_translation_key = "waiting_on_decision"
+    _attr_icon = "mdi:help-circle-outline"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"tandoor", "grocy"})
+
+    def __init__(self, coordinator: KrogerRestockCoordinator) -> None:
+        """Initialize."""
+        super().__init__(coordinator, "waiting_on_decision")
+
+    @property
+    def native_value(self) -> int:
+        """Return how many items wait on a decision."""
+        return sum(1 for i in self.coordinator.items if i.status in DECISION_STATUSES)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Breakdown, plus Tandoor and Grocy status lines."""
+        items = self.coordinator.items
+        attrs: dict[str, object] = {
+            "product_choice": sum(
+                1 for i in items if i.status == ItemStatus.NEEDS_REVIEW
+            ),
+            "pantry_link": sum(1 for i in items if i.status == ItemStatus.LINK_PANTRY),
+            "check_pantry": sum(
+                1 for i in items if i.status == ItemStatus.CHECK_PANTRY
+            ),
+            "in_pantry": sum(1 for i in items if i.status == ItemStatus.IN_PANTRY),
+        }
+        if self.coordinator.tandoor:
+            attrs.update(self.coordinator.tandoor.status())
+        return attrs

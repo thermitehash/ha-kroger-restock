@@ -15,6 +15,10 @@ export interface Candidate {
   image_url?: string | null;
   aisle?: string | null;
   in_stock?: boolean;
+  /** Why it's ranked where it is, e.g. "Bought 4× · last Oct 12". */
+  reason?: string;
+  /** Preselected: the household's usual pick (in stock). */
+  recommended?: boolean;
 }
 
 export interface FixItem {
@@ -72,6 +76,11 @@ export class RestockFixDialog extends LitElement {
   private keyHandler = (e: KeyboardEvent) => {
     if (e.key === "Escape") this.close();
   };
+
+  /** The preselected (recommended) match, confirmed with one tap. */
+  get recommended(): Candidate | undefined {
+    return this.results.find((m) => m.recommended && m.in_stock !== false);
+  }
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -227,6 +236,13 @@ export class RestockFixDialog extends LitElement {
                     : "No matches yet. Search by name."}
               </div>`}
         </div>
+        ${this.recommended
+          ? html`<div class="confirm-row">
+              <button class="use" @click=${() => this.pick(this.recommended!)} ?disabled=${this.busy}>
+                Use ${this.recommended.name}
+              </button>
+            </div>`
+          : nothing}
         <footer>
           <button class="remove ${this.confirmRemove ? "confirm" : ""}" @click=${this.removeItem} ?disabled=${this.busy}>
             ${this.confirmRemove ? "Tap again to remove" : "Remove item"}
@@ -247,7 +263,8 @@ export class RestockFixDialog extends LitElement {
       .filter(Boolean)
       .join(" · ");
     const meta = [money(m.price), m.aisle].filter(Boolean).join(" · ");
-    return html`<button class="match" @click=${() => this.pick(m)} ?disabled=${this.busy}>
+    const classes = ["match", m.recommended ? "recommended" : "", m.in_stock === false ? "unavailable" : ""].join(" ");
+    return html`<button class=${classes} @click=${() => this.pick(m)} ?disabled=${this.busy}>
       ${m.image_url && !this.brokenImages.has(m.image_url)
         ? html`<img
             src=${m.image_url}
@@ -258,8 +275,10 @@ export class RestockFixDialog extends LitElement {
           />`
         : html`<span class="noimg" aria-hidden="true"></span>`}
       <span class="text">
+        ${m.recommended ? html`<span class="badge">Recommended</span>` : nothing}
         <span class="name">${m.name}</span>
         ${details ? html`<span class="details">${details}</span>` : nothing}
+        ${m.reason ? html`<span class="reason">${m.reason}</span>` : nothing}
         <span class="meta">
           ${meta}${m.in_stock === false ? html`<span class="oos">Out of stock</span>` : nothing}
         </span>
@@ -438,6 +457,45 @@ export class RestockFixDialog extends LitElement {
       margin-left: 6px;
       color: var(--warning-color, #ffa600);
       font-weight: 500;
+    }
+    .badge {
+      align-self: flex-start;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text-primary-color, #fff);
+      background: var(--success-color, #43a047);
+      border-radius: 6px;
+      padding: 1px 6px;
+      margin-bottom: 2px;
+    }
+    .reason {
+      font-size: 13px;
+      color: var(--success-color, #43a047);
+    }
+    button.match.recommended {
+      background: var(--secondary-background-color, #f5f5f5);
+      border-radius: 10px;
+    }
+    button.match.unavailable .name,
+    button.match.unavailable img {
+      opacity: 0.55;
+    }
+    .confirm-row {
+      padding: 8px 16px 0;
+    }
+    .confirm-row .use {
+      width: 100%;
+      min-height: 44px;
+      border: none;
+      border-radius: 22px;
+      background: var(--primary-color, #03a9f4);
+      color: var(--text-primary-color, #fff);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 0 16px;
     }
     .pick {
       flex: none;
