@@ -33,6 +33,18 @@ Everything Kroger Restock keeps is stored in your Home Assistant:
 - **Your store.** The store you picked (its Kroger location ID, name and
   address) is in the config entry.
 - **Order information** (only if you turn on order tracking; see below).
+- **Tandoor and Grocy connections** (only if you set them up). Their
+  addresses, the Tandoor API token and the Grocy API key are saved in the
+  integration's settings (config entry). They aren't logged and are hidden in
+  the diagnostics download.
+- **What was imported from Tandoor**: for each item, the food name, the
+  amounts and recipe names from the Tandoor entries, and the pantry decision
+  (stock read from Grocy, and when it was checked). Also remembered: which
+  Tandoor food goes with which Grocy product and which Kroger product.
+- **Purchase tally**: for each Kroger product you've received, how many times,
+  the first and last date, and its brand. No prices, order numbers or
+  per-order quantities. Also the number of times each product was added to
+  the cart. Used only to recommend products you usually buy.
 - **Printouts.** Receipts go straight to your receipt printer on your home
   network. PDFs are saved in Home Assistant's media folder
   (`/media/kroger_restock`, if that's on) and sent to your network printer if
@@ -96,9 +108,19 @@ it, see your order history or place orders.
   internet address, as with any picture on the web. Other apps that use
   Kroger Restock's product lookup (such as Pantry Hub) may download pictures
   themselves; their own policies cover that.
-- **Grocy.** Kroger Restock doesn't connect to Grocy. Pantry Hub, a separate
-  app, does; see its policy at
+- **Tandoor Recipes** (optional, your own Tandoor on your Home Assistant).
+  Kroger Restock reads your shopping-list entries, the foods' "ignore for
+  shopping" setting and their unit conversions, and writes back one thing:
+  it checks an entry off when its item is received or you tap "Have it"
+  (you can turn that off).
+- **Grocy** (optional, your own Grocy on your Home Assistant). Kroger Restock
+  only reads it: product names, units and conversions, stock amounts and
+  dates, and barcodes. It never changes anything in Grocy. Pantry Hub, a
+  separate app, is what updates Grocy; see its policy at
   <https://github.com/thermitehash/ha-apps/blob/main/PRIVACY.md>.
+- Food names are sent to Kroger as product searches (like typing them in the
+  card), and a pantry product's barcode is looked up at Kroger, under your
+  Kroger account.
 - **Phone notifications.** Kroger Restock's notifications go to the
   notification services you choose in its settings. For the Home Assistant
   phone app, they're delivered through Home Assistant's push notification
@@ -117,8 +139,12 @@ it, see your order history or place orders.
 
 - **Remove the integration**: Settings → Devices & services → Kroger Restock
   → ⋮ → Delete. This deletes the integration's storage (list, queue, cart
-  record, orders, caches), its sign-in tokens, and the scanner card's
-  dashboard resource.
+  record, orders, caches, Tandoor import data, remembered links and matches,
+  and the purchase tally), its settings (including the Tandoor token and
+  Grocy key), its sign-in tokens, and the scanner card's dashboard resource.
+- **Forget purchase history**: the button (or the
+  `kroger_restock.forget_purchase_history` action) clears the purchase and
+  cart tallies at any time; they start again from the next order.
 - **What stays behind** until you remove it yourself:
   - the Kroger client ID and secret (Settings → Application credentials),
   - saved PDFs in `/media/kroger_restock`,

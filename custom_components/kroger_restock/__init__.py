@@ -28,6 +28,7 @@ from .coordinator import (
 from .orders import OrderWatcher
 from .services import async_setup_services
 from .store import RestockStore
+from .tandoor_sync import TandoorSync
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class KrogerRuntimeData:
     api: KrogerApiClient
     orders: OrderWatcher
     cart_check: CartCheck
+    tandoor: TandoorSync
 
 
 type KrogerConfigEntry = ConfigEntry[KrogerRuntimeData]
@@ -92,8 +94,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: KrogerConfigEntry) -> bo
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_AUTH_EXPIRED}_{entry.entry_id}")
     orders = OrderWatcher(hass, coordinator)
     cart_check = CartCheck(hass, coordinator)
+    tandoor = TandoorSync(hass, coordinator)
+    coordinator.tandoor = tandoor
     entry.runtime_data = KrogerRuntimeData(
-        coordinator=coordinator, api=api, orders=orders, cart_check=cart_check
+        coordinator=coordinator,
+        api=api,
+        orders=orders,
+        cart_check=cart_check,
+        tandoor=tandoor,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Options changes reload the entry via OptionsFlowWithReload. There is
@@ -106,6 +114,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: KrogerConfigEntry) -> bo
     entry.async_on_unload(orders.async_stop)
     cart_check.async_start()
     entry.async_on_unload(cart_check.async_stop)
+    tandoor.async_start()
+    entry.async_on_unload(tandoor.async_stop)
     return True
 
 

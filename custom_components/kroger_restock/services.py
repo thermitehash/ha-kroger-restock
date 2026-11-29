@@ -21,6 +21,8 @@ from .const import (
     ATTR_ALREADY_IN_CART,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_DAYS,
+    ATTR_DECISION,
+    ATTR_GROCY_PRODUCT_ID,
     ATTR_ITEM_ID,
     ATTR_LIMIT,
     ATTR_MISSING,
@@ -34,6 +36,7 @@ from .const import (
     ATTR_URL,
     CHECK_CART_ACTIONS,
     DOMAIN,
+    PANTRY_DECISIONS,
     PRINT_BOTH,
     PRINT_TARGETS,
     RECEIVED_LOG_DAYS,
@@ -41,13 +44,18 @@ from .const import (
     SERVICE_CART_CHECK,
     SERVICE_CHECK_CART_ITEM,
     SERVICE_CHECK_STOCK,
+    SERVICE_FORGET_HISTORY,
+    SERVICE_IMPORT_TANDOOR,
+    SERVICE_LINK_PANTRY,
     SERVICE_LOOKUP_PRODUCT,
     SERVICE_MARK_CART_RECEIVED,
+    SERVICE_PANTRY_DECISION,
     SERVICE_PRINT_LIST,
     SERVICE_READD_ITEM,
     SERVICE_RECENT_RECEIVED,
     SERVICE_RESOLVE_ITEM,
     SERVICE_SCAN_UPC,
+    SERVICE_SEARCH_PANTRY,
     SERVICE_SEARCH_PRODUCTS,
     SERVICE_SET_QUANTITY,
     SERVICE_SYNC,
@@ -123,6 +131,21 @@ CHECK_CART_SCHEMA = vol.Schema(
     }
 )
 READD_SCHEMA = vol.Schema({**_ENTRY, vol.Required(ATTR_ITEM_ID): cv.string})
+LINK_PANTRY_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Required(ATTR_GROCY_PRODUCT_ID): vol.Coerce(int),
+    }
+)
+PANTRY_DECISION_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Required(ATTR_DECISION): vol.In(PANTRY_DECISIONS),
+    }
+)
+SEARCH_PANTRY_SCHEMA = vol.Schema({**_ENTRY, vol.Required(ATTR_QUERY): cv.string})
 LOOKUP_SCHEMA = vol.All(
     vol.Schema(
         {
@@ -300,6 +323,36 @@ async def _recent_received(call: ServiceCall) -> ServiceResponse:
     return _coordinator(call).recent_received(call.data[ATTR_DAYS])
 
 
+def _tandoor(call: ServiceCall) -> Any:
+    return _coordinator(call).config_entry.runtime_data.tandoor
+
+
+async def _import_tandoor(call: ServiceCall) -> ServiceResponse:
+    return _maybe(call, await _tandoor(call).async_import())
+
+
+async def _link_pantry(call: ServiceCall) -> ServiceResponse:
+    result = await _tandoor(call).async_link(
+        call.data[ATTR_ITEM_ID], call.data[ATTR_GROCY_PRODUCT_ID]
+    )
+    return _maybe(call, result)
+
+
+async def _pantry_decision(call: ServiceCall) -> ServiceResponse:
+    result = await _tandoor(call).async_decide(
+        call.data[ATTR_ITEM_ID], call.data[ATTR_DECISION]
+    )
+    return _maybe(call, result)
+
+
+async def _search_pantry(call: ServiceCall) -> ServiceResponse:
+    return await _tandoor(call).async_search_pantry(call.data[ATTR_QUERY])
+
+
+async def _forget_history(call: ServiceCall) -> ServiceResponse:
+    return _maybe(call, _coordinator(call).forget_purchase_history())
+
+
 async def _cart_check(call: ServiceCall) -> ServiceResponse:
     entry = _coordinator(call).config_entry
     summary = await entry.runtime_data.cart_check.async_send()
@@ -321,6 +374,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_CART_CHECK, _cart_check, SYNC_SCHEMA),
         (SERVICE_SET_QUANTITY, _set_quantity, SET_QUANTITY_SCHEMA),
         (SERVICE_SEARCH_PRODUCTS, _search_products, SEARCH_SCHEMA),
+        (SERVICE_IMPORT_TANDOOR, _import_tandoor, SYNC_SCHEMA),
+        (SERVICE_LINK_PANTRY, _link_pantry, LINK_PANTRY_SCHEMA),
+        (SERVICE_PANTRY_DECISION, _pantry_decision, PANTRY_DECISION_SCHEMA),
+        (SERVICE_FORGET_HISTORY, _forget_history, SYNC_SCHEMA),
         (SERVICE_MARK_CART_RECEIVED, _mark_cart_received, MARK_RECEIVED_SCHEMA),
     ):
         hass.services.async_register(
@@ -334,6 +391,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     for name, handler, schema in (
         (SERVICE_LOOKUP_PRODUCT, _lookup_product, LOOKUP_SCHEMA),
         (SERVICE_RECENT_RECEIVED, _recent_received, RECENT_RECEIVED_SCHEMA),
+        (SERVICE_SEARCH_PANTRY, _search_pantry, SEARCH_PANTRY_SCHEMA),
     ):
         hass.services.async_register(
             DOMAIN,

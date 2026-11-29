@@ -2,6 +2,75 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.0: Tandoor shopping list → pantry check → Kroger
+
+- **Built against Tandoor 2.7.8 and Grocy 4.7.1**, the versions of the
+  installed Home Assistant apps (Tandoor app 2.7.8 = upstream 2.7.8; Grocy app
+  0.26.5 ships Grocy 4.7.1). Field names come from Tandoor's generated OpenAPI
+  client and API views at tag 2.7.8, and from Grocy's `grocy.openapi.json`
+  and migration 0232 (the `quantity_unit_conversions_resolved` view) at
+  v4.7.1. Not verified against the running instances: this cloud session
+  can't reach the home network.
+- **Tandoor 2.7.8's shopping-list endpoint has no "checked" filter**: it
+  returns unchecked entries plus recently completed ones, so checked entries
+  are dropped client-side, as are entries with a future `delay_until`
+  (snoozed in Tandoor).
+- **`ignore_shopping` isn't in the entry's food object**, so each food is
+  read once (`GET /api/food/{id}/`) and cached in storage.
+- **Tandoor auth `Authorization: Bearer <token>`**, token needs read+write
+  scope (the endpoints require `CustomTokenHasReadWriteScope`; write is only
+  used for check-off: `PATCH /api/shopping-list-entry/{id}/ {"checked":
+  true}`).
+- **Grocy is read-only by construction**: the client has no write methods
+  (tests assert every Grocy call is a GET).
+- **Pantry decisions use new item statuses** (`in_pantry`, `check_pantry`,
+  `link_pantry`); product choice reuses `needs_review` with ranked
+  candidates (`reason`, `recommended`). Fits the existing list, card and Fix
+  flow.
+- **Standard same-kind unit conversions** (mass, volume, count) are used last,
+  after Grocy and Tandoor conversions: lb↔oz or cup↔tbsp are facts, not
+  guesses; volume↔weight is never converted without an explicit conversion.
+- **A Tandoor entry without a unit counts as "piece"**, matching a Grocy stock
+  unit named piece/each/count.
+- **Expiry**: stock entries with a best-before date before today aren't
+  counted, whatever Grocy's due-date type (conservative: may order a little
+  more, never less).
+- **Opened stock** is excluded only when the product has "treat opened as out
+  of stock" set (Grocy's own flag).
+- **Automatic name links aren't stored**; only links you pick are remembered
+  (so renaming a Grocy product doesn't leave a stale link).
+- **Unlinked foods wait (Link to pantry item)** rather than ordering: stock is
+  unknown, and "never guess" applies.
+- **Grocy unreachable** → the item waits as Check pantry ("Pantry unavailable
+  …") and is re-checked automatically on the next import; never ordered
+  silently.
+- **"Skip" removes the item and keeps its entries recorded**, so it isn't
+  re-imported; Tandoor isn't touched.
+- **"Have it" checks the entries off (if check-off is on) and removes the item.**
+- **"Order" / "Order anyway"** orders the full need (not the shortfall): the
+  user has decided the pantry count isn't usable.
+- **Package size from the Kroger product** (when Grocy has no purchase factor)
+  is computed once the product is matched, from its size text (fractions
+  supported: "1/2 gal").
+- **Recommendation requires a history reason**; with no history nothing is
+  preselected. Out-of-stock products are never recommended.
+- **Brand preference is stored with the purchase tally** (brand per product)
+  so "same brand as past purchases" works after the 14-day received log is
+  purged; the request listed product ID, count and dates and excluded
+  prices, order numbers and per-order quantities; brand is product data.
+- **Cart tally** (times added to the cart per product) is kept alongside, as
+  "cart history"; Forget clears both.
+- **Backfill once** from the received log and received items still on the
+  list; Forget doesn't trigger a new backfill.
+- **Imported Tandoor items are added to the card's recent list**, so their
+  rows (chip, note, decision) are visible, not only when they need a fix.
+- **Decision sensor counts product choice + pantry link + check pantry**
+  (including product choices for scanned/typed items: they wait on the same
+  person).
+- **Connection URLs are redacted in diagnostics too** (the request said URLs
+  and keys); the defaults suggested in the settings text are the apps'
+  internal hostnames.
+
 ## v0.17.4: diagnostics with orders present
 
 - **Treat non-list shorted/substitutions as empty** (count 0): None means "no

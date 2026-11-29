@@ -78,7 +78,9 @@
           "store": "Change store",
           "printing": "Printing",
           "orders": "Order tracking",
-          "cart_check": "Cart check"
+          "cart_check": "Cart check",
+          "tandoor": "Tandoor recipes",
+          "pantry": "Pantry (Grocy)"
         }
       },
       "settings": {
@@ -174,13 +176,43 @@
           "cart_check_day": "Used only if no order days are set: the check goes out weekly on this day.",
           "cart_check_time": "Used only if no order days are set."
         }
+      },
+      "tandoor": {
+        "title": "Tandoor recipes",
+        "description": "Import your Tandoor shopping list (one-way). Unchecked entries are combined per food, checked against your pantry (if Grocy is connected), and only what's missing goes onto the grocery list and the Kroger cart.\n\nAddress of the Tandoor app, as Home Assistant reaches it, for example {example}. API token: in Tandoor, Settings → API → create a token with read and write scope (write is used only to check entries off). Leave the address empty to disconnect. Token saved: {token_saved} (leave the token field empty to keep it).",
+        "data": {
+          "tandoor_url": "Tandoor address",
+          "tandoor_token": "API token",
+          "tandoor_poll_minutes": "Check for new entries every",
+          "tandoor_check_off": "Check entries off in Tandoor when received"
+        },
+        "data_description": {
+          "tandoor_check_off": "Also when you tap \"Have it\" because the pantry has enough. Adding to the cart alone never checks an entry off."
+        }
+      },
+      "pantry": {
+        "title": "Pantry (Grocy)",
+        "description": "Check Tandoor items against your Grocy stock before ordering. Kroger Restock only reads Grocy; it never changes stock.\n\nAddress of the Grocy app, for example {example}. API key: in Grocy, Settings (wrench) → Manage API keys → Add. Leave the address empty to disconnect. Key saved: {key_saved} (leave the key field empty to keep it).",
+        "data": {
+          "grocy_url": "Grocy address",
+          "grocy_api_key": "API key",
+          "pantry_check": "Pantry check"
+        },
+        "data_description": {
+          "pantry_check": "Ask when unsure: computed shortfalls are ordered; anything that can't be compared waits for you. Order automatically: also uses a recommended product without asking when you've bought it at least 3 times and it's in stock."
+        }
       }
     },
     "error": {
       "invalid_zip": "[%key:component::kroger_restock::config::error::invalid_zip%]",
       "no_stores": "[%key:component::kroger_restock::config::error::no_stores%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_ipp_url": "Enter a URL starting with ipp://, ipps://, http:// or https://."
+      "invalid_ipp_url": "Enter a URL starting with ipp://, ipps://, http:// or https://.",
+      "invalid_auth": "The token or key was rejected. Check it in Tandoor / Grocy.",
+      "invalid_url": "That address didn't answer like Tandoor / Grocy. Check the address (and port).",
+      "bad_response": "The server answered with an error. Try again, or check its logs.",
+      "token_required": "Enter an API token.",
+      "key_required": "Enter an API key."
     }
   },
   "selector": {
@@ -208,7 +240,8 @@
         "esphome": "ESPHome scanner",
         "manual": "Manual",
         "assist": "Assist",
-        "card": "Scanner card"
+        "card": "Scanner card",
+        "tandoor": "Tandoor"
       }
     },
     "paper_width": {
@@ -229,6 +262,13 @@
         "confirm": "Confirm in cart",
         "push_again": "Push again",
         "remove": "Remove from list"
+      }
+    },
+    "pantry_check": {
+      "options": {
+        "off": "Off (order everything from Tandoor)",
+        "ask": "Ask when unsure",
+        "auto": "Order the shortfall automatically"
       }
     }
   },
@@ -280,6 +320,10 @@
       "untracked_items": {
         "name": "Untracked items in last order",
         "unit_of_measurement": "items"
+      },
+      "waiting_on_decision": {
+        "name": "Waiting on a decision",
+        "unit_of_measurement": "items"
       }
     },
     "button": {
@@ -294,6 +338,12 @@
       },
       "print_pdf": {
         "name": "Print PDF"
+      },
+      "import_tandoor": {
+        "name": "Import from Tandoor"
+      },
+      "forget_purchase_history": {
+        "name": "Forget purchase history"
       }
     }
   },
@@ -342,6 +392,21 @@
     },
     "quantity_check_cart_first": {
       "message": "\"{name}\" may already be in your Kroger cart. Confirm it first (Settings → Repairs or check_cart_item), then change the quantity."
+    },
+    "tandoor_not_set_up": {
+      "message": "Tandoor isn't set up. Add it under Configure → Tandoor recipes."
+    },
+    "grocy_not_set_up": {
+      "message": "Grocy isn't set up. Add it under Configure → Pantry (Grocy)."
+    },
+    "not_a_tandoor_item": {
+      "message": "That item wasn't imported from Tandoor."
+    },
+    "invalid_decision": {
+      "message": "Unknown decision."
+    },
+    "grocy_unavailable": {
+      "message": "Grocy didn't answer ({error})."
     }
   },
   "issues": {
@@ -634,6 +699,76 @@
           "name": "Days",
           "description": "How far back to look (1-14)."
         },
+        "config_entry_id": {
+          "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
+          "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"
+        }
+      }
+    },
+    "import_tandoor": {
+      "name": "Import from Tandoor",
+      "description": "Imports new unchecked entries from the Tandoor shopping list now, checks them against the pantry and orders what's missing. Returns how many were imported, in the pantry, ordered and waiting.",
+      "fields": {
+        "config_entry_id": {
+          "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
+          "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"
+        }
+      }
+    },
+    "link_pantry": {
+      "name": "Link to pantry item",
+      "description": "Links an imported Tandoor item's food to a Grocy product (remembered for that food), then checks the pantry again.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "The list item imported from Tandoor."
+        },
+        "grocy_product_id": {
+          "name": "Grocy product ID",
+          "description": "The Grocy product (from search_pantry)."
+        },
+        "config_entry_id": {
+          "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
+          "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"
+        }
+      }
+    },
+    "pantry_decision": {
+      "name": "Pantry decision",
+      "description": "Order, skip, or \"have it\" for an imported Tandoor item. Have it checks the Tandoor entries off (if that's on) and removes the item; skip removes it; order matches it to a Kroger product regardless of the pantry.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "The list item imported from Tandoor."
+        },
+        "decision": {
+          "name": "Decision",
+          "description": "order, skip or have_it."
+        },
+        "config_entry_id": {
+          "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
+          "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"
+        }
+      }
+    },
+    "search_pantry": {
+      "name": "Search pantry",
+      "description": "Searches Grocy products by name (read-only), for linking a Tandoor food.",
+      "fields": {
+        "query": {
+          "name": "Search",
+          "description": "Words in the product name."
+        },
+        "config_entry_id": {
+          "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
+          "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"
+        }
+      }
+    },
+    "forget_purchase_history": {
+      "name": "Forget purchase history",
+      "description": "Clears the long-term purchase and cart tallies used to recommend products. They start again from the next order.",
+      "fields": {
         "config_entry_id": {
           "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
           "description": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::description%]"

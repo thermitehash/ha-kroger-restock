@@ -92,6 +92,21 @@
     },
     "recent_received": {
       "service": "mdi:package-variant-closed-check"
+    },
+    "import_tandoor": {
+      "service": "mdi:chef-hat"
+    },
+    "link_pantry": {
+      "service": "mdi:link-variant"
+    },
+    "pantry_decision": {
+      "service": "mdi:fridge-outline"
+    },
+    "search_pantry": {
+      "service": "mdi:magnify"
+    },
+    "forget_purchase_history": {
+      "service": "mdi:history"
     }
   }
 }

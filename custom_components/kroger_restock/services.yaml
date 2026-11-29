@@ -35,6 +35,7 @@ scan_upc:
             - manual
             - assist
             - card
+            - tandoor
     config_entry_id:
       selector:
         config_entry:
@@ -73,6 +74,7 @@ add_item:
             - manual
             - assist
             - card
+            - tandoor
     config_entry_id:
       selector:
         config_entry:
@@ -243,6 +245,67 @@ recent_received:
           min: 1
           max: 14
           mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
+import_tandoor:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
+link_pantry:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+    grocy_product_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
+pantry_decision:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+    decision:
+      required: true
+      selector:
+        select:
+          options:
+            - order
+            - skip
+            - have_it
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
+search_pantry:
+  fields:
+    query:
+      required: true
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
+forget_purchase_history:
+  fields:
     config_entry_id:
       selector:
         config_entry:
