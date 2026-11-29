@@ -175,7 +175,7 @@ async def test_diagnostics(
     assert entry["title"] == entry["unique_id"] == "**REDACTED**"
     assert entry["data"] == {
         "auth_implementation": DOMAIN,
-        "location_id": "01400943",
+        "location_id": "**REDACTED**",
         "location_address": "**REDACTED**",
         "location_name": "**REDACTED**",
         "modality": "pickup",
@@ -197,3 +197,72 @@ async def test_diagnostics(
     assert item["status"] == "in_cart"
     assert item["pushed_quantity"] == 1
     assert item["product_id"] == "0004900002891"
+
+
+async def test_diagnostics_with_an_order_present(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    setup_integration: MockConfigEntry,
+    fake_api: FakeKrogerApi,
+) -> None:
+    """An order whose shorted/substitution lists are "none" (the usual case)."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.kroger_restock.store import KrogerOrder
+
+    from .conftest import CLIENT_SECRET
+
+    order_number = "1111222233334444555"
+    fake_api.add(make_product("0004900002891", "Coke"))
+    scanned = await hass.services.async_call(
+        DOMAIN,
+        "scan_upc",
+        {"upc": "049000028911"},
+        blocking=True,
+        return_response=True,
+    )
+    coordinator = setup_integration.runtime_data.coordinator
+    coordinator.get_item(scanned["item_id"]).order_ref = order_number
+    coordinator.data.orders = [
+        KrogerOrder(
+            order_number=order_number,
+            status="placed",
+            updated_at=dt_util.utcnow(),
+            window="Mar 4, 2027 4:00pm–5:00pm",
+            item_count=12,
+            tracked_units=1,
+            untracked_count=11,
+            total=48.75,
+        ),
+        KrogerOrder(
+            order_number="2222333344445555666",
+            status="completed",
+            updated_at=dt_util.utcnow(),
+            shorted=["Eggs"],
+            substitutions=[],
+        ),
+    ]
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, setup_integration
+    )
+
+    first, second = diagnostics["orders"]
+    assert (first["shorted"], first["substitutions"]) == (0, 0)
+    assert (second["shorted"], second["substitutions"]) == (1, 0)
+    assert (first["item_count"], first["untracked_count"]) == (12, 11)
+    text = str(diagnostics)
+    for secret in (
+        "user-access-token",  # tokens
+        "user-refresh-token",
+        CLIENT_SECRET,  # client secret
+        "profile-123",  # Kroger account
+        "Kroger Test Store",  # store details
+        "Main St",
+        "01400943",
+        order_number,  # order numbers
+        "2222333344445555666",
+    ):
+        assert secret not in text, secret
+    assert diagnostics["entry"]["data"]["location_id"] == "**REDACTED**"
+    assert diagnostics["items"][0]["order_ref"] == "**REDACTED**"

@@ -2,6 +2,20 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.17.4: diagnostics with orders present
+
+- **Treat non-list shorted/substitutions as empty** (count 0): None means "no
+  email said", the usual case, and crashed diagnostics.
+- **Also redact `location_id` and items' `order_ref`:** the review asked that
+  store details and order numbers stay hidden; `order_ref` (added in 0.17.3)
+  was exposed through the items list, and the store ID was shown in plain
+  text.
+- **Add order counts (item count, tracked/untracked units, stock checked) to
+  diagnostics:** no personal data, and they explain the untracked-items
+  number.
+- **Through a pull request:** from now on every change, docs included, goes
+  through a PR; nothing is committed straight to main.
+
 ## v0.17.3: items added in the Kroger app
 
 - **Reuse the existing order-email reading (HA's IMAP integration) instead of

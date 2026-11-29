@@ -15,12 +15,19 @@ TO_REDACT_ENTRY = {
     "refresh_token",
     "id_token",
     "unique_id",
+    "location_id",
     "location_name",
     "location_address",
     "zip_code",
     "notify_targets",
 }
-TO_REDACT_ITEM = {"note", "image_url"}
+# order_ref is the Kroger order number an item was part of.
+TO_REDACT_ITEM = {"note", "image_url", "order_ref"}
+
+
+def _count(value: Any) -> int:
+    """Length of a list that may be None ("unknown") or missing."""
+    return len(value) if isinstance(value, list) else 0
 
 
 async def async_get_config_entry_diagnostics(
@@ -56,8 +63,14 @@ async def async_get_config_entry_diagnostics(
             {
                 "status": o.status,
                 "updated": o.updated_at.isoformat(),
-                "shorted": len(o.shorted),
-                "substitutions": len(o.substitutions),
+                # None means no email ever said (the usual case): count as 0.
+                "shorted": _count(o.shorted),
+                "substitutions": _count(o.substitutions),
+                "item_count": o.item_count,
+                "tracked_units": o.tracked_units,
+                "untracked_count": o.untracked_count,
+                "stock_checked": o.stock_checked_at is not None,
+                "out_of_stock": len(o.out_of_stock),
             }
             for o in coordinator.data.orders
         ],

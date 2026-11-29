@@ -1086,7 +1086,8 @@ These come from Kroger's public API:
   Open the integration and re-authenticate. Scans that fail during this time
   return an error; items already on the list are kept.
 - **Diagnostics:** **⋮ → Download diagnostics** on the integration. Tokens,
-  your store address and account ID are redacted.
+  your account ID, your store (name, address and store ID) and order numbers
+  are redacted.
 - **Debug logs:**
 
   ```yaml
