@@ -147,7 +147,7 @@ Questions about this policy: open an issue at
 <https://github.com/thermitehash/ha-kroger-restock/issues>. Please don't post
 tokens, client secrets, app passwords, order numbers or other personal
 information in an issue. If you attach diagnostics, they already hide your
-tokens and store details.
+tokens, store details and order numbers.
 
 ## Changes
 
