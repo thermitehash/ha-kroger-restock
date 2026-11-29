@@ -44,6 +44,7 @@ guide, and an ESPHome wall scanner. See [Roadmap](#roadmap).
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
 - [Roadmap](#roadmap)
+- [Privacy](#privacy)
 
 ## Requirements
 
@@ -1151,6 +1152,14 @@ the real cart. Run it locally, never in CI or a cloud session.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md): learned name → product matching, and
 a Tandoor Recipes shopping-list connector.
+
+## Privacy
+
+Kroger Restock collects nothing for the developer: no accounts, analytics,
+tracking, ads or crash reporting, and no developer servers. It runs in your
+Home Assistant and talks to Kroger directly, under your own Kroger account.
+See [PRIVACY.md](PRIVACY.md) for what it handles, what goes to Kroger, and how
+to delete it.
 
 ## License
 
