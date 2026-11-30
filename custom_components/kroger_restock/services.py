@@ -51,6 +51,7 @@ from .const import (
     SERVICE_LINK_PANTRY,
     SERVICE_LOOKUP_PRODUCT,
     SERVICE_MARK_CART_RECEIVED,
+    SERVICE_ORDER_UNLINKED,
     SERVICE_PANTRY_DECISION,
     SERVICE_PRINT_LIST,
     SERVICE_READD_ITEM,
@@ -354,6 +355,10 @@ async def _pantry_decision(call: ServiceCall) -> ServiceResponse:
     return _maybe(call, result)
 
 
+async def _order_unlinked(call: ServiceCall) -> ServiceResponse:
+    return _maybe(call, await _tandoor(call).async_order_unlinked())
+
+
 async def _already_in_cart(call: ServiceCall) -> ServiceResponse:
     result = await _coordinator(call).async_already_in_cart(
         call.data[ATTR_ITEM_ID], call.data[ATTR_DECISION]
@@ -394,6 +399,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_LINK_PANTRY, _link_pantry, LINK_PANTRY_SCHEMA),
         (SERVICE_PANTRY_DECISION, _pantry_decision, PANTRY_DECISION_SCHEMA),
         (SERVICE_ALREADY_IN_CART, _already_in_cart, ALREADY_IN_CART_SCHEMA),
+        (SERVICE_ORDER_UNLINKED, _order_unlinked, SYNC_SCHEMA),
         (SERVICE_FORGET_HISTORY, _forget_history, SYNC_SCHEMA),
         (SERVICE_MARK_CART_RECEIVED, _mark_cart_received, MARK_RECEIVED_SCHEMA),
     ):

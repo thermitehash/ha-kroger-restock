@@ -429,6 +429,7 @@ See [Tandoor recipes and your pantry](#tandoor-recipes-and-your-pantry).
 | --- | --- | --- |
 | `kroger_restock.import_tandoor` | — | Import new Tandoor entries now; returns `imported`, `in_pantry`, `ordered`, `waiting` |
 | `kroger_restock.pantry_decision` | `item_id`, `decision` (`order` / `skip` / `have_it`) | Decide for an imported item |
+| `kroger_restock.order_not_in_pantry` | — | Order every item waiting for **Link to pantry item** (like **Order anyway** on each); returns `count`, `ordered`, `waiting` |
 | `kroger_restock.already_in_cart_decision` | `item_id`, `decision` (`add_more` / `skip`) | Answer an **Already in cart** row: add the shortfall (1 if unknown), or skip it (Tandoor stays unchecked) |
 | `kroger_restock.link_pantry` | `item_id`, `grocy_product_id` | Link the food to a Grocy product (remembered) and check again |
 | `kroger_restock.search_pantry` | `query` | Search Grocy products by name (read-only; response only) |
@@ -1063,10 +1064,29 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    in Tandoor are skipped. Each entry is imported once: a re-poll never
    duplicates it, and an item you remove isn't re-added unless Tandoor gets a
    new entry.
-2. **Pantry check** (when Grocy is connected):
+   - **Food names are cleaned** before searching Grocy and Kroger: text
+     after the first comma and preparation words are dropped
+     (*"Velveeta cheese, cut in chunks"* → *Velveeta cheese*; *"2 large
+     eggs, beaten"* → *eggs*). The original stays in the row's note, and the
+     pickers start with the cleaned words so you can edit them.
+2. **Pantry check** (when Grocy is connected). The Kroger product is looked
+   up at the same time, so a row that waits already shows its
+   **Recommended** product.
    - The food is linked to a Grocy product: your remembered link first, else
-     an exact or normalised name match, else **Link to pantry item** for you to
-     pick once (remembered).
+     an exact or normalised name match. Otherwise:
+     - **Nothing in Grocy plausibly matches** (no name match and no product
+       sharing at least half its words) → treated as *have 0*: **Not in
+       pantry (no pantry item)**, and the item goes straight to Kroger
+       matching and the usual cart rules. A small **Link** on the row lets
+       you link it later; that link is remembered for next time. (Useful
+       while Grocy is still mostly empty.)
+     - **One confident candidate** (at least two thirds of the words shared)
+       → used for this import and shown as **Pantry: *product***; not
+       remembered unless you link it yourself.
+     - **Several plausible candidates** → **Link to pantry item** waits for
+       you (with **Order anyway**). **Order all not in pantry** (card button
+       and in the Fix walk-through, with a confirm and a count) orders every
+       item waiting like this at once.
    - *Needed* is converted to the product's stock unit: Grocy's own
      conversions (product-specific, then general), then Tandoor's food
      conversions, then standard same-kind conversions (lb ↔ oz, cup ↔ tbsp).
@@ -1138,7 +1158,9 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    wait and are retried; the Kroger side never waits for Tandoor.
 
 **Pantry check setting**: *Off* (order everything from Tandoor), *Ask when
-unsure* (default: computed shortfalls are ordered, the rest waits for a tap),
+unsure* (default: computed shortfalls and foods with no pantry item are
+ordered; only several possible pantry products, or amounts that can't be
+compared, wait for a tap),
 or *Order the shortfall automatically* (also uses the recommended product
 without a tap, but only when you've bought it at least 3 times and it's in
 stock).
@@ -1238,6 +1260,7 @@ These come from Kroger's public API:
 | Untracked-items count (order item count vs. pushed units) | New in v0.17.3; tested with sample order emails; not yet live. Assumes Kroger's item count is in units |
 | Tandoor import, pantry check, history ranking, check-off | New in v0.18.0; tested against fakes shaped from the Tandoor 2.7.8 and Grocy 4.7.1 schemas; not yet run against the real apps |
 | Tandoor items already in the cart: ask instead of adding; reset on the order-confirmed email | New in v0.18.1; unit tests with sample order emails; not yet live |
+| Unlinked foods: not in pantry → Kroger; one confident candidate auto-linked; cleaned food names; bulk order | New in v0.18.2 after the first live import (every item waited on "Link to pantry item"); unit tests; not yet re-run live |
 | Shortcut Perform Action returning response data | **Verified live** (HA iOS app: the `scan_upc` response JSON reached the Shortcut) |
 | Whether the cart accepts an out-of-stock UPC | Unknown (`tests/test_live_cart.py`, run locally). The integration never pushes out-of-stock items either way |
 | Refresh-token lifetime | Unknown |

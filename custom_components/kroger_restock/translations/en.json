@@ -199,7 +199,7 @@
           "pantry_check": "Pantry check"
         },
         "data_description": {
-          "pantry_check": "Ask when unsure: computed shortfalls are ordered; anything that can't be compared waits for you. Order automatically: also uses a recommended product without asking when you've bought it at least 3 times and it's in stock."
+          "pantry_check": "Ask when unsure: computed shortfalls, and foods with no pantry item yet, are ordered; only foods with several possible pantry products, or amounts that can't be compared, wait for you. Order automatically: also uses a recommended product without asking when you've bought it at least 3 times and it's in stock."
         }
       }
     },
@@ -748,6 +748,16 @@
           "name": "Decision",
           "description": "order, skip or have_it."
         },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Kroger Restock entry to use. Only needed if you have more than one."
+        }
+      }
+    },
+    "order_not_in_pantry": {
+      "name": "Order all not-in-pantry items",
+      "description": "Orders every imported Tandoor item still waiting for \"Link to pantry item\", as if you'd tapped Order anyway on each: matched to a Kroger product and added to the cart as usual. Returns how many were ordered and how many still wait (for example for a product choice).",
+      "fields": {
         "config_entry_id": {
           "name": "Config entry",
           "description": "The Kroger Restock entry to use. Only needed if you have more than one."

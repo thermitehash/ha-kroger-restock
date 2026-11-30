@@ -2,6 +2,37 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.2: unlinked foods don't block the import
+
+- **"Plausible" = at least half the words shared** (singular, case-insensitive;
+  shared / all words), **"confident" = at least two thirds**. A single
+  candidate below two thirds still asks: "butter" vs a pantry "peanut butter"
+  scores one half, and auto-linking it would wrongly say "in pantry" and
+  skip ordering, which is worse than one extra question.
+- **Not in pantry orders the recipe need, sized by the Kroger package**
+  (there's no Grocy purchase unit), the same sizing as Pantry check "off".
+- **An auto-link isn't stored** (only links you pick are remembered, as in
+  0.18.0): Grocy is filling up, and a better product may appear.
+- **Linking an item that's already past the pantry check** (ordered as not
+  in pantry) only remembers the link and updates the label; it never
+  re-checks or changes the cart.
+- **Exact and normalised name matches try the original name too**: "large
+  egg" still matches a pantry "Large Eggs" although its cleaned search
+  words are "egg".
+- **Name cleaning drops** text after the first comma, parenthesised text,
+  a leading amount and its unit ("1 1/2 cups"), prep words anywhere
+  (chopped, diced, minced, sliced, softened, melted, beaten, grated, divided,
+  optional, fresh, finely…), prep phrases (cut in/into chunks, to taste, at
+  room temperature…), and large/small/medium/extra only when they lead the
+  name. If nothing is left, the original is kept.
+- **The row's name is the cleaned name**; the original Tandoor name leads
+  the note, and stays the food's identity (links, matches, check-offs).
+- **"Order all not in pantry" = every item waiting on Link to pantry item**,
+  ordered as with Order anyway. Items that then need a Kroger product choice
+  stay in Fix; nothing is guessed.
+- **The Kroger lookup runs in parallel** with the Grocy calls and its result
+  is reused for ordering (no second search).
+
 ## v0.18.1: Tandoor items already in the cart
 
 - **Reset on the order-confirmed email (status `placed`)**, using that

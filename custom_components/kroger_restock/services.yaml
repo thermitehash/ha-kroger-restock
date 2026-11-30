@@ -293,6 +293,13 @@ pantry_decision:
         config_entry:
           integration: kroger_restock
 
+order_not_in_pantry:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
 already_in_cart_decision:
   fields:
     item_id:

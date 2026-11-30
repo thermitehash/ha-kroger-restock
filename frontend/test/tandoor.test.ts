@@ -279,3 +279,68 @@ describe("Already in cart", () => {
     );
   });
 });
+
+describe("v0.18.2 pantry outcomes", () => {
+  it("a not-in-pantry row says so and offers Link", async () => {
+    const r = row({
+      item_id: "n",
+      status: "in_cart",
+      status_text: "In cart",
+      tandoor: { note: "Butter, softened · 2 sticks", pantry: "Not in pantry (no pantry item)", pantry_state: "not_in_pantry", search: "Butter", food: "Butter, softened" },
+    });
+    const card = await mount(makeHass([r]).hass);
+    expect($(card, ".pantry-text")?.textContent).toBe("Not in pantry (no pantry item)");
+    button(card, "Link")!.click();
+    const dialog = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    expect(dialog.mode).toBe("link");
+    expect(dialog.query).toBe("Butter"); // cleaned words, editable
+  });
+
+  it("a row waiting on the pantry shows its recommended Kroger product", async () => {
+    const r = row({
+      status: "link_pantry",
+      tandoor: { pantry: "Link to pantry item · need 2 cups", kroger: { product_id: "102", name: "Gold Medal Flour", reason: "Bought 4×" } },
+    });
+    const card = await mount(makeHass([r]).hass);
+    expect($(card, ".recommended")?.textContent!.replace(/\s+/g, " ").trim()).toBe("Recommended: Gold Medal Flour · Bought 4×");
+    expect($(card, ".pantry-text")).toBeNull(); // the status line already says it
+  });
+
+  it("Order all not in pantry asks first, then orders", async () => {
+    const { hass, sent } = makeHass(
+      [row({ status: "link_pantry" })],
+      { order_not_in_pantry: { count: 3, ordered: 2, waiting: 1 } },
+      { not_in_pantry_count: 3 },
+    );
+    const card = await mount(hass);
+    const bulk = () => $(card, "button.bulk")!;
+    expect(bulk().textContent).toContain("Order all not in pantry (3)");
+    bulk().click();
+    await card.updateComplete;
+    expect(bulk().textContent).toContain("Order 3 items?");
+    expect(sent).toHaveLength(0);
+    bulk().click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].service).toBe("order_not_in_pantry");
+    await vi.waitFor(() =>
+      expect($(card, ".line")?.textContent).toBe("Ordered 2 of 3 · 1 still need a product choice (Fix)"),
+    );
+  });
+
+  it("the Fix walk-through's link pop-up offers Order all with a confirm", async () => {
+    const items = [row({ item_id: "a", status: "link_pantry" }), row({ item_id: "b", status: "link_pantry" })];
+    const { hass, sent } = makeHass(items, { order_not_in_pantry: { count: 2, ordered: 2, waiting: 0 } }, { not_in_pantry_count: 2 });
+    const card = await mount(hass);
+    ($(card, "button.fixall") as HTMLButtonElement).click();
+    const dialog = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    await vi.waitFor(() => expect(dialog.searched).toBe(true)); // first pantry search done
+    await dialog.updateComplete;
+    const bulk = () => dialog.shadowRoot!.querySelector("button.bulk") as HTMLElement;
+    expect(bulk().textContent).toContain("Order all 2 not-in-pantry items");
+    bulk().click();
+    await dialog.updateComplete;
+    expect(bulk().textContent).toContain("Tap again");
+    bulk().click();
+    await vi.waitFor(() => expect(sent.some((m) => m.service === "order_not_in_pantry")).toBe(true));
+  });
+});
