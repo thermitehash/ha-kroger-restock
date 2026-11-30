@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.kroger_restock.connections import ConnectionProblem
 from custom_components.kroger_restock.const import DOMAIN, ItemSource, ItemStatus
+from custom_components.kroger_restock.pantry import clean_food_name
 from custom_components.kroger_restock.store import ListItem
 
 from .helpers import FakeKrogerApi, make_product
@@ -515,8 +516,9 @@ async def test_unlinked_food_waits_and_link_is_remembered(
 ) -> None:
     kroger_products(fake_api)
     flour_in_grocy(grocy, have=3)
-    grocy.products[0]["name"] = "AP Flour (Kroger)"  # no name match
-    grocy.details[10]["product"]["name"] = "AP Flour (Kroger)"
+    grocy.products[0]["name"] = "Bread Flour"  # two plausible products
+    grocy.details[10]["product"]["name"] = "Bread Flour"
+    grocy.product(11, "Cake Flour")
     tandoor.add(1, "Flour", 1, "lb")
     await run_import(hass)
     flour = by_name(connected, "Flour")
@@ -786,7 +788,8 @@ async def test_decision_sensor_and_status_lines(
 ) -> None:
     kroger_products(fake_api)
     flour_in_grocy(grocy, have=3)
-    grocy.products[0]["name"] = "Something else"
+    grocy.products[0]["name"] = "Bread Flour"
+    grocy.product(11, "Cake Flour")
     tandoor.add(1, "Flour", 1, "lb")
     await run_import(hass)
     await hass.async_block_till_done()
@@ -1483,3 +1486,161 @@ async def test_add_more_after_the_order_joins_the_new_cart_row(
     assert result["item_id"] == new.id
     assert new.quantity == 2
     assert len([i for i in items(connected) if i.product_id == EGGS_ID]) == 2
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: unlinked foods, cleaned names, previews, bulk order
+
+NOT_IN_PANTRY = "Not in pantry (no pantry item)"
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("Velveeta cheese, cut in chunks", "Velveeta cheese"),
+        ("2 large eggs, beaten", "eggs"),
+        ("Butter, softened", "Butter"),
+        ("1 1/2 cups all-purpose flour", "all-purpose flour"),
+        ("fresh basil, chopped", "basil"),
+        ("medium onion (diced)", "onion"),
+        ("salt to taste", "salt"),
+        ("Eggs", "Eggs"),
+        ("finely minced", "finely minced"),  # nothing left: keep the original
+    ],
+)
+def test_food_names_are_cleaned(raw: str, clean: str) -> None:
+    assert clean_food_name(raw) == clean
+
+
+async def test_empty_grocy_catalog_goes_straight_to_kroger(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    assert grocy.products == []  # Pantry Hub hasn't filled Grocy yet
+    tandoor.add(2, "Eggs", 3)
+    tandoor.add(3, "Butter, softened", 2, "sticks")
+    tandoor.add(1, "Flour", 2, "cups")
+    counts = await run_import(hass)
+    await hass.async_block_till_done()
+    assert not [i for i in items(connected) if i.status is ItemStatus.LINK_PANTRY]
+    eggs = by_name(connected, "Eggs")
+    butter = by_name(connected, "Butter, softened")
+    assert eggs.status is ItemStatus.IN_CART
+    assert butter.status is ItemStatus.IN_CART
+    assert butter.name == "Salted Butter"  # searched as "Butter"
+    assert "Butter" in fake_api.search_calls
+    for item in (eggs, butter):
+        assert item.tandoor["pantry"]["text"] == NOT_IN_PANTRY
+        assert item.tandoor["pantry"]["state"] == "not_in_pantry"
+    # Flour has two Kroger results and no history: a product choice, not a
+    # pantry wait.
+    assert by_name(connected, "Flour").status is ItemStatus.NEEDS_REVIEW
+    assert counts == {"imported": 3, "in_pantry": 0, "ordered": 2, "waiting": 1}
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == butter.id
+    )
+    assert row["tandoor"]["pantry"] == NOT_IN_PANTRY
+    assert row["tandoor"]["search"] == "Butter"
+    assert row["tandoor"]["note"].startswith("Butter, softened · ")
+
+
+async def test_one_confident_candidate_links_for_this_import_only(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    velveeta = make_product("0000000000401", "Velveeta Original Cheese", size="16 oz")
+    fake_api.add(velveeta)
+    fake_api.search_results["velveeta cheese"] = [velveeta]
+    grocy.product(40, "Velveeta Cheese Loaf", stock_qu=3)  # stock 0
+    tandoor.add(4, "Velveeta cheese, cut in chunks", 8, "oz")
+    await run_import(hass)
+    item = by_name(connected, "Velveeta cheese, cut in chunks")
+    assert item.tandoor["pantry"]["text"].startswith("Pantry: Velveeta Cheese Loaf · ")
+    assert item.tandoor["pantry"]["link"] == "auto"
+    assert item.status is ItemStatus.IN_CART
+    assert "food_links" not in connected.runtime_data.coordinator.data.tandoor
+
+
+async def test_several_candidates_wait_with_a_kroger_recommendation(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    connected.runtime_data.coordinator.data.purchase_tally = {
+        "0000000000102": {"count": 4, "first": "2026-06-01", "last": "2026-10-12"}
+    }
+    grocy.product(10, "Bread Flour")
+    grocy.product(11, "Cake Flour")
+    tandoor.add(1, "Flour", 2, "cups")
+    await run_import(hass)
+    await hass.async_block_till_done()
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.LINK_PANTRY
+    assert flour.tandoor["kroger"] == {
+        "product_id": "0000000000102",
+        "name": "Gold Medal All Purpose Flour",
+        "reason": "Bought 4× · last Oct 12",
+    }
+    attrs = hass.states.get(RECENT).attributes
+    assert attrs["not_in_pantry_count"] == 1
+    row = next(r for r in attrs["items"] if r["item_id"] == flour.id)
+    assert row["tandoor"]["kroger"]["name"] == "Gold Medal All Purpose Flour"
+    assert fake_api.cart_calls == []
+
+
+async def test_bulk_order_of_not_in_pantry_items(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(10, "Bread Flour")
+    grocy.product(11, "Cake Flour")
+    grocy.product(30, "Duck Eggs")
+    grocy.product(31, "Quail Eggs")
+    tandoor.add(1, "Flour", 2, "cups")
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    assert {i.status for i in items(connected) if i.tandoor} == {ItemStatus.LINK_PANTRY}
+    result = await call(hass, "order_not_in_pantry")
+    assert result["count"] == 2
+    assert result["ordered"] == 1 and result["waiting"] == 1
+    assert by_name(connected, "Eggs").status is ItemStatus.IN_CART
+    assert by_name(connected, "Flour").status is ItemStatus.NEEDS_REVIEW
+    assert (await call(hass, "order_not_in_pantry"))["count"] == 0
+
+
+async def test_linking_a_not_in_pantry_item_later_is_remembered(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    eggs = by_name(connected, "Eggs")
+    assert eggs.status is ItemStatus.IN_CART
+    grocy.product(30, "Farm Fresh Eggs", stock_qu=3)
+    result = await call(hass, "link_pantry", item_id=eggs.id, grocy_product_id=30)
+    assert result["result"] == "linked"
+    assert eggs.status is ItemStatus.IN_CART  # nothing else changes
+    assert eggs.tandoor["pantry"]["text"] == "Pantry: Farm Fresh Eggs"
+    data = connected.runtime_data.coordinator.data.tandoor
+    assert data["food_links"] == {"2": 30}
+    assert len(fake_api.cart_lines) == 1

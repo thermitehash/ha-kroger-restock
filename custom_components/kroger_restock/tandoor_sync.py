@@ -9,6 +9,8 @@ are checked off in Tandoor when their item is received or when the user taps
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -46,16 +48,19 @@ from .const import (
 from .coordinator import candidate, entry_option, plausible_matches
 from .pantry import (
     CHECK,
+    CONFIDENT_SCORE,
     IN_PANTRY,
     ORDER,
     Conversion,
     Decision,
     Need,
     PantryState,
+    clean_food_name,
     decide,
     need_text,
     normalise_name,
     packages_for_kroger_size,
+    pantry_candidates,
     usable_stock,
 )
 from .ranking import History, may_auto_use, rank, recommendation
@@ -67,6 +72,24 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 MAX_CANDIDATES = 5
+NOT_IN_PANTRY = "Not in pantry (no pantry item)"
+
+
+@dataclass(slots=True)
+class KrogerLookup:
+    """What a Kroger lookup found for a food (before any pantry decision)."""
+
+    remembered: Any = None
+    results: list[Any] | None = None
+    failed: bool = False
+
+
+def food_search(item: ListItem) -> str:
+    """Return the cleaned words searched in Grocy and Kroger (editable in pickers)."""
+    tandoor = item.tandoor or {}
+    if tandoor.get("search"):
+        return str(tandoor["search"])
+    return clean_food_name(str(tandoor.get("food_name") or item.name))
 
 
 def _now_iso() -> str:
@@ -261,13 +284,15 @@ class TandoorSync:
                 continue
             item = self._active_item_for(food_id)
             if item is None:
+                search = clean_food_name(names[food_id])
                 item = ListItem(
-                    name=names[food_id],
+                    name=search,
                     status=ItemStatus.NEEDS_REVIEW,
                     source=ItemSource.TANDOOR,
                     tandoor={
                         "food_id": food_id,
                         "food_name": names[food_id],
+                        "search": search,
                         "entries": [],
                     },
                 )
@@ -338,21 +363,39 @@ class TandoorSync:
             self._grocy_products = await grocy.async_products()
         return self._grocy_products
 
-    async def _link(self, grocy: GrocyClient, item: ListItem) -> int | None:
-        """Remembered link, else an exact / normalised name match."""
+    async def _link(
+        self, grocy: GrocyClient, item: ListItem
+    ) -> tuple[int | None, str, str]:
+        """Find the Grocy product for this food: (product ID, how, product name).
+
+        how: "remembered" (picked before), "name" (exact or normalised name
+        match), "auto" (the one confident candidate; used for this import
+        only), "several" (more than one plausible product, or one that isn't
+        confident: ask) or "none" (nothing plausible: not in the pantry).
+        """
         food_id = str(item.tandoor["food_id"])
         if (pid := self.state.get("food_links", {}).get(food_id)) is not None:
-            return int(pid)
-        target = normalise_name(item.tandoor.get("food_name") or item.name)
-        exact = (item.tandoor.get("food_name") or item.name).strip().lower()
+            return int(pid), "remembered", ""
+        original = item.tandoor.get("food_name") or item.name
+        term = food_search(item)
         products = await self._products(grocy)
+        exact = {original.strip().lower(), term.strip().lower()}
         for product in products:
-            if str(product.get("name", "")).strip().lower() == exact:
-                return int(product["id"])
+            if str(product.get("name", "")).strip().lower() in exact:
+                return int(product["id"]), "name", str(product.get("name", ""))
+        targets = {normalise_name(original), normalise_name(term)}
         matches = [
-            p for p in products if normalise_name(str(p.get("name", ""))) == target
+            p for p in products if normalise_name(str(p.get("name", ""))) in targets
         ]
-        return int(matches[0]["id"]) if len(matches) == 1 else None
+        if len(matches) == 1:
+            return int(matches[0]["id"]), "name", str(matches[0].get("name", ""))
+        found = pantry_candidates(term, products)
+        if not found and not matches:
+            return None, "none", ""
+        if len(found) == 1 and not matches and found[0][0] >= CONFIDENT_SCORE:
+            product = found[0][1]
+            return int(product["id"]), "auto", str(product.get("name", ""))
+        return None, "several", ""
 
     async def _pantry_state(self, grocy: GrocyClient, product_id: int) -> PantryState:
         details = await grocy.async_product(product_id)
@@ -411,56 +454,87 @@ class TandoorSync:
     async def async_evaluate(self, item: ListItem, *, force_order: bool = False) -> str:
         """Pantry check + Kroger match for one Tandoor item.
 
+        The Kroger lookup runs alongside the pantry check, so an item that
+        waits for a pantry decision already shows its recommended product.
         Returns "in_pantry", "ordered" or "waiting".
         """
         parts = [
             (float(e["amount"]), e.get("unit") or "") for e in item.tandoor["entries"]
         ]
-        item.tandoor["note"] = tandoor_note(item.tandoor["entries"])
+        item.tandoor.setdefault("search", food_search(item))
+        note = tandoor_note(item.tandoor["entries"])
+        original = str(item.tandoor.get("food_name") or "")
+        if original and original != item.tandoor["search"]:
+            note = f"{original} · {note}" if note else original
+        item.tandoor["note"] = note
         food_id = int(item.tandoor["food_id"])
         tandoor_conv = (
             await self._tandoor_conversions(food_id) if self.tandoor_enabled else []
         )
         checked_at = _now_iso()
-        decision: Decision
         if force_order or not self.grocy_enabled:
+            lookup = await self._kroger_lookup(item)
             decision = Decision(ORDER, packages=0, text="", recipe_need=parts)
-        else:
-            grocy = self._grocy()
-            try:
-                product_id = await self._link(grocy, item)
-                state = (
-                    await self._pantry_state(grocy, product_id)
-                    if product_id is not None
-                    else None
-                )
-            except ConnectionProblem as err:
-                self.state["pantry_error"] = err.kind
-                self._set_pantry(
-                    item,
-                    "grocy_unavailable",
-                    f"Pantry unavailable (Grocy didn't answer) · need {need_text(parts)}",
-                    checked_at,
-                )
-                await self._set_status(item, ItemStatus.CHECK_PANTRY)
-                return "waiting"
-            self.state.pop("pantry_error", None)
-            self.state["last_pantry_check"] = checked_at
-            item.tandoor["grocy_product_id"] = product_id
-            decision = decide(Need(parts), state, tandoor_conversions=tandoor_conv)
-            if state is None:
-                self._set_pantry(item, "unlinked", decision.text, checked_at)
-                await self._set_status(item, ItemStatus.LINK_PANTRY)
-                return "waiting"
-            if decision.action == IN_PANTRY:
-                self._set_pantry(item, "in_pantry", decision.text, checked_at)
-                await self._set_status(item, ItemStatus.IN_PANTRY)
-                return "in_pantry"
-            if decision.action == CHECK:
-                self._set_pantry(item, "check", decision.text, checked_at)
-                await self._set_status(item, ItemStatus.CHECK_PANTRY)
-                return "waiting"
-            self._set_pantry(item, "short", decision.text, checked_at)
+            return await self._order(item, decision, lookup)
+        pantry, lookup = await asyncio.gather(
+            self._check_pantry(item), self._kroger_lookup(item)
+        )
+        if isinstance(pantry, ConnectionProblem):
+            self.state["pantry_error"] = pantry.kind
+            self._set_pantry(
+                item,
+                "grocy_unavailable",
+                f"Pantry unavailable (Grocy didn't answer) · need {need_text(parts)}",
+                checked_at,
+            )
+            return await self._wait(item, ItemStatus.CHECK_PANTRY, lookup)
+        self.state.pop("pantry_error", None)
+        self.state["last_pantry_check"] = checked_at
+        (product_id, how, product_name), state = pantry
+        item.tandoor["grocy_product_id"] = product_id
+        if how == "several":
+            text = decide(Need(parts), None).text
+            self._set_pantry(item, "unlinked", text, checked_at)
+            return await self._wait(item, ItemStatus.LINK_PANTRY, lookup)
+        if how == "none" or state is None:
+            # Nothing in Grocy looks like this food: have 0, order as usual.
+            decision = Decision(
+                ORDER, packages=0, text=NOT_IN_PANTRY, recipe_need=parts
+            )
+            self._set_pantry(item, "not_in_pantry", NOT_IN_PANTRY, checked_at)
+            return await self._order(item, decision, lookup)
+        decision = decide(Need(parts), state, tandoor_conversions=tandoor_conv)
+        text = decision.text
+        if how == "auto":
+            text = f"Pantry: {product_name or state.product_name} · {text}"
+        if decision.action == IN_PANTRY:
+            self._set_pantry(item, "in_pantry", text, checked_at, how)
+            await self._set_status(item, ItemStatus.IN_PANTRY)
+            return "in_pantry"
+        if decision.action == CHECK:
+            self._set_pantry(item, "check", text, checked_at, how)
+            return await self._wait(item, ItemStatus.CHECK_PANTRY, lookup)
+        self._set_pantry(item, "short", text, checked_at, how)
+        return await self._order(item, decision, lookup)
+
+    async def _check_pantry(
+        self, item: ListItem
+    ) -> tuple[tuple[int | None, str, str], PantryState | None] | ConnectionProblem:
+        grocy = self._grocy()
+        try:
+            link = await self._link(grocy, item)
+            state = (
+                await self._pantry_state(grocy, link[0])
+                if link[0] is not None
+                else None
+            )
+        except ConnectionProblem as err:
+            return err
+        return link, state
+
+    async def _order(
+        self, item: ListItem, decision: Decision, lookup: KrogerLookup
+    ) -> str:
         item.tandoor["order"] = {
             "packages": decision.packages,
             "shortfall": decision.shortfall,
@@ -468,16 +542,35 @@ class TandoorSync:
             "recipe_need": decision.recipe_need,
         }
         item.quantity = max(1, decision.packages or 1)
-        return await self._match(item, decision)
+        return await self._match(item, decision, lookup)
+
+    async def _wait(
+        self, item: ListItem, status: ItemStatus, lookup: KrogerLookup
+    ) -> str:
+        """Wait for a pantry decision, showing the Kroger product it would use."""
+        preview = self._preview(item, lookup)
+        if preview:
+            item.tandoor["kroger"] = preview
+        else:
+            item.tandoor.pop("kroger", None)
+        await self._set_status(item, status)
+        return "waiting"
 
     def _set_pantry(
-        self, item: ListItem, state: str, text: str, checked_at: str
+        self,
+        item: ListItem,
+        state: str,
+        text: str,
+        checked_at: str,
+        link: str | None = None,
     ) -> None:
         item.tandoor["pantry"] = {
             "state": state,
             "text": text,
             "checked_at": checked_at,
         }
+        if link:
+            item.tandoor["pantry"]["link"] = link
 
     async def _set_status(self, item: ListItem, status: ItemStatus) -> None:
         async with self.coordinator._lock:
@@ -524,7 +617,54 @@ class TandoorSync:
                 found = found or product
         return ids, found
 
-    async def _match(self, item: ListItem, decision: Decision) -> str:
+    async def _kroger_lookup(self, item: ListItem) -> KrogerLookup:
+        """Look up the remembered Kroger product for this food, else search the store."""
+        coordinator = self.coordinator
+        remembered = self.state.get("food_matches", {}).get(
+            str(item.tandoor["food_id"])
+        )
+        if remembered:
+            try:
+                if (product := await coordinator._get_product(remembered)) is not None:
+                    return KrogerLookup(remembered=product)
+            except HomeAssistantError:
+                pass
+        try:
+            return KrogerLookup(results=await coordinator._search(food_search(item)))
+        except HomeAssistantError as err:
+            _LOGGER.debug("Kroger search failed: %s", err)
+            return KrogerLookup(failed=True)
+
+    def _preview(self, item: ListItem, lookup: KrogerLookup) -> dict[str, Any] | None:
+        """Return the product ordering would use (or recommend), for a waiting row."""
+        if lookup.remembered is not None:
+            product, reason = lookup.remembered, "Your pick for this food"
+        elif lookup.results:
+            term = food_search(item)
+            confident = plausible_matches(term, lookup.results)
+            if len(lookup.results) == 1 or len(confident) == 1:
+                product, reason = (confident or lookup.results)[0], ""
+            else:
+                pick = recommendation(
+                    rank(term, confident or lookup.results, self._history(set()))
+                )
+                if pick is None:
+                    return None
+                product, reason = pick.product, pick.reason
+        else:
+            return None
+        return {
+            "product_id": product.product_id,
+            "name": product.description,
+            "reason": reason,
+        }
+
+    async def _match(
+        self,
+        item: ListItem,
+        decision: Decision,
+        lookup: KrogerLookup | None = None,
+    ) -> str:
         coordinator = self.coordinator
         food_id = str(item.tandoor["food_id"])
         async with coordinator._lock:
@@ -538,25 +678,19 @@ class TandoorSync:
                 coordinator.park_cart_duplicate(item, in_cart, quantity)
                 coordinator.mark_changed()
                 return "waiting"
-        product = None
-        remembered = self.state.get("food_matches", {}).get(food_id)
-        if remembered:
-            try:
-                product = await coordinator._get_product(remembered)
-            except HomeAssistantError:
-                product = None
+        if lookup is None:
+            lookup = await self._kroger_lookup(item)
+        product = lookup.remembered
         pantry_ids, barcode_product = (set(), None)
         if product is None:
             pantry_ids, barcode_product = await self._pantry_product_ids(item)
             product = barcode_product
         if product is None:
-            term = item.tandoor.get("food_name") or item.name
-            try:
-                results = await coordinator._search(term)
-            except HomeAssistantError as err:
+            term = food_search(item)
+            results = lookup.results or []
+            if lookup.failed:
                 item.candidates = []
                 await self._set_status(item, ItemStatus.UNMATCHED)
-                _LOGGER.debug("Kroger search failed: %s", err)
                 return "waiting"
             if not results:
                 await self._set_status(item, ItemStatus.UNMATCHED)
@@ -592,6 +726,7 @@ class TandoorSync:
         rather than adding a second row. Returns "ordered" or "waiting".
         """
         coordinator = self.coordinator
+        item.tandoor.pop("kroger", None)
         async with coordinator._lock:
             coordinator.size_tandoor_item(item, product)
             in_cart = coordinator.cart_record_match(
@@ -660,8 +795,58 @@ class TandoorSync:
             grocy_product_id
         )
         self._grocy_products = None
+        if item.status not in (
+            ItemStatus.LINK_PANTRY,
+            ItemStatus.CHECK_PANTRY,
+            ItemStatus.IN_PANTRY,
+        ):
+            # Already past the pantry check (e.g. ordered as "Not in pantry"):
+            # remember the link for next time, change nothing else.
+            name = await self._grocy_name(int(grocy_product_id))
+            pantry = item.tandoor.setdefault("pantry", {})
+            pantry.update(
+                {"state": "linked", "link": "remembered", "text": f"Pantry: {name}"}
+            )
+            item.tandoor["grocy_product_id"] = int(grocy_product_id)
+            self.coordinator.mark_changed()
+            return {"result": "linked", "item_id": item.id, "status": str(item.status)}
         outcome = await self.async_evaluate(item)
         return {"result": outcome, "item_id": item.id, "status": str(item.status)}
+
+    async def _grocy_name(self, product_id: int) -> str:
+        try:
+            products = await self._products(self._grocy())
+        except ConnectionProblem:
+            return f"product {product_id}"
+        return next(
+            (str(p.get("name")) for p in products if int(p["id"]) == product_id),
+            f"product {product_id}",
+        )
+
+    async def async_order_unlinked(self) -> dict[str, Any]:
+        """Order every item waiting for a pantry link ("Order anyway" for each)."""
+        waiting = [
+            i
+            for i in self.coordinator.items
+            if i.tandoor and i.status == ItemStatus.LINK_PANTRY
+        ]
+        results = []
+        for item in waiting:
+            outcome = await self.async_evaluate(item, force_order=True)
+            results.append(
+                {
+                    "item_id": item.id,
+                    "name": item.name,
+                    "result": outcome,
+                    "status": str(item.status),
+                }
+            )
+        return {
+            "count": len(results),
+            "ordered": sum(1 for r in results if r["result"] == "ordered"),
+            "waiting": sum(1 for r in results if r["result"] == "waiting"),
+            "items": results,
+        }
 
     async def async_search_pantry(self, query: str) -> dict[str, Any]:
         """Grocy products whose name contains the words (for "Link to pantry item")."""

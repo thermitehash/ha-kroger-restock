@@ -13,7 +13,13 @@ export interface PantryItem {
   item_id: string;
   name: string;
   status: string;
-  tandoor?: { note?: string | null; pantry?: string | null; checked?: string | null; food?: string | null } | null;
+  tandoor?: {
+    note?: string | null;
+    pantry?: string | null;
+    checked?: string | null;
+    food?: string | null;
+    search?: string | null;
+  } | null;
   already_in_cart?: AlreadyInCart | null;
 }
 
@@ -34,6 +40,7 @@ export interface PantryProduct {
 export type PantryMode = "link" | "check" | "cart";
 
 export function decisionLine(response: ScanResponse & Record<string, any>, name: string): { text: string; tone: "success" | "info" | "warning" | "error" } {
+  if (response.result === undefined && response.count !== undefined) return bulkLine(response);
   switch (response.result) {
     case "skipped":
       return { text: `Skipped: ${name}`, tone: "info" };
@@ -42,6 +49,8 @@ export function decisionLine(response: ScanResponse & Record<string, any>, name:
       if (response.pushed === false)
         return { text: `Added ${response.added ?? 1} more, not in the cart yet: ${name}`, tone: "info" };
       return { text: `Added ${response.added ?? 1} more: ${name}`, tone: "success" };
+    case "linked":
+      return { text: `Linked to pantry: ${name}`, tone: "success" };
     case "have_it":
       return { text: `Have it: ${name}`, tone: "success" };
     case "ordered":
@@ -55,6 +64,16 @@ export function decisionLine(response: ScanResponse & Record<string, any>, name:
   }
 }
 
+/** Result of "Order all not-in-pantry items". */
+export function bulkLine(r: Record<string, any>): { text: string; tone: "success" | "info" | "warning" | "error" } {
+  const count = Number(r.count ?? 0);
+  if (!count) return { text: "Nothing waiting for a pantry link", tone: "info" };
+  const waiting = Number(r.waiting ?? 0);
+  const ordered = Number(r.ordered ?? 0);
+  const text = `Ordered ${ordered} of ${count}` + (waiting ? ` · ${waiting} still need a product choice (Fix)` : "");
+  return { text, tone: waiting ? "warning" : "success" };
+}
+
 export class RestockPantryDialog extends LitElement {
   static properties = {
     item: { attribute: false },
@@ -64,10 +83,14 @@ export class RestockPantryDialog extends LitElement {
     busy: { state: true },
     error: { state: true },
     searched: { state: true },
+    confirmBulk: { state: true },
   };
 
   item!: PantryItem;
   mode: PantryMode = "check";
+  /** How many items wait for a pantry link (offers "Order all" when > 1). */
+  bulkCount = 0;
+  confirmBulk = false;
   callService!: CallService;
   progress?: { index: number; total: number };
   onDone?: (response: ScanResponse & Record<string, any>) => void;
@@ -86,7 +109,7 @@ export class RestockPantryDialog extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.query = this.item.tandoor?.food || this.item.name;
+    this.query = this.item.tandoor?.search || this.item.tandoor?.food || this.item.name;
     document.addEventListener("keydown", this.keyHandler);
   }
 
@@ -128,6 +151,16 @@ export class RestockPantryDialog extends LitElement {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Bulk "Order all not-in-pantry items": first tap asks, second orders. */
+  async orderAll(): Promise<void> {
+    if (!this.confirmBulk) {
+      this.confirmBulk = true;
+      return;
+    }
+    this.confirmBulk = false;
+    await this.run("order_not_in_pantry", {});
   }
 
   async link(product: PantryProduct): Promise<void> {
@@ -255,6 +288,15 @@ export class RestockPantryDialog extends LitElement {
       <div class="choices">
         <button class="secondary" @click=${() => this.decide("order")} ?disabled=${this.busy}>Order anyway</button>
       </div>
+      ${this.bulkCount > 1 && this.item.status === "link_pantry"
+        ? html`<div class="choices">
+            <button class="bulk ${this.confirmBulk ? "primary" : "secondary"}" @click=${this.orderAll} ?disabled=${this.busy}>
+              ${this.confirmBulk
+                ? `Order all ${this.bulkCount} items? Tap again`
+                : `Order all ${this.bulkCount} not-in-pantry items`}
+            </button>
+          </div>`
+        : nothing}
     `;
   }
 

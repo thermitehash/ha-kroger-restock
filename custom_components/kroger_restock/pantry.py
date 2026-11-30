@@ -445,3 +445,126 @@ def normalise_name(name: str) -> str:
             w = w[:-1]  # eggs -> egg
         words.append(w)
     return " ".join(sorted(words))
+
+
+# --- food names -----------------------------------------------------------------
+
+# Preparation words and phrases recipes add to a food name. Removed anywhere.
+_PREP_PHRASES = (
+    "cut into chunks",
+    "cut in chunks",
+    "cut into pieces",
+    "cut in pieces",
+    "cut into cubes",
+    "cut in cubes",
+    "at room temperature",
+    "room temperature",
+    "to taste",
+    "for serving",
+    "for garnish",
+    "or more",
+    "or less",
+)
+_PREP_WORDS = frozenset(
+    {
+        "chopped",
+        "diced",
+        "minced",
+        "sliced",
+        "softened",
+        "melted",
+        "beaten",
+        "grated",
+        "shredded",
+        "peeled",
+        "crushed",
+        "cubed",
+        "halved",
+        "quartered",
+        "rinsed",
+        "drained",
+        "divided",
+        "optional",
+        "fresh",
+        "freshly",
+        "finely",
+        "roughly",
+        "coarsely",
+        "thinly",
+        "packed",
+        "sifted",
+        "toasted",
+        "trimmed",
+    }
+)
+# Only removed when they lead the name ("large eggs"; not "large curd").
+_LEADING_WORDS = frozenset({"large", "small", "medium", "extra", "big"})
+_UNIT_WORDS = frozenset(
+    {
+        *_ALIASES.values(),
+        "clove",
+        "can",
+        "package",
+        "packet",
+        "jar",
+        "bottle",
+        "bag",
+        "box",
+    }
+)
+_LEADING_AMOUNT = re.compile(r"^\s*(?:[\d½¼¾⅓⅔⅛.,/-]+\s*)+")
+
+
+def clean_food_name(name: str) -> str:
+    """Tandoor food name -> the words to search for.
+
+    'Velveeta cheese, cut in chunks' -> 'Velveeta cheese';
+    '2 large eggs, beaten' -> 'eggs'. Returns the original if nothing is left.
+    """
+    original = " ".join((name or "").split())
+    text = original.split(",", 1)[0]
+    text = re.sub(r"\([^)]*\)", " ", text)
+    stripped = _LEADING_AMOUNT.sub("", text)
+    if stripped != text:
+        # "1 1/2 cups flour": an amount is usually followed by its unit.
+        first, _, rest = stripped.partition(" ")
+        if rest and canonical_unit(first) in _UNIT_WORDS:
+            stripped = rest
+    text = stripped
+    lowered = f" {text.lower()} "
+    for phrase in _PREP_PHRASES:
+        lowered = lowered.replace(f" {phrase} ", " ")
+    words = [w for w in text.split() if f" {w.lower()} " in f" {lowered} "]
+    words = [w for w in words if w.lower().strip(".;:") not in _PREP_WORDS]
+    while words and words[0].lower() in _LEADING_WORDS:
+        words = words[1:]
+    words = [w.strip(".;:") for w in words if w.strip(".;:")]
+    return " ".join(words) or original
+
+
+# Scores for matching a food name to a Grocy product (shared words / all words).
+PLAUSIBLE_SCORE = 0.5
+CONFIDENT_SCORE = 2 / 3
+
+
+def pantry_candidates(
+    term: str, products: list[dict[str, Any]]
+) -> list[tuple[float, dict[str, Any]]]:
+    """Grocy products that plausibly are this food, best first.
+
+    Score = shared words / all words (singular, case-insensitive). At least
+    PLAUSIBLE_SCORE to be listed.
+    """
+    wanted = set(normalise_name(term).split())
+    if not wanted:
+        return []
+    found = []
+    for product in products:
+        have = set(normalise_name(str(product.get("name", ""))).split())
+        if not have:
+            continue
+        score = len(wanted & have) / len(wanted | have)
+        if score >= PLAUSIBLE_SCORE:
+            found.append((score, product))
+    found.sort(key=lambda t: (-t[0], str(t[1].get("name", "")).lower()))
+    return found

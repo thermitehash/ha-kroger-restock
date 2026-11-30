@@ -25,7 +25,7 @@ from .entity import KrogerRestockEntity
 from .order_email import OrderStatus
 from .orders import current_order
 from .store import ListItem
-from .tandoor_sync import pantry_checked_label
+from .tandoor_sync import food_search, pantry_checked_label
 from .todo import item_summary, status_line
 
 PARALLEL_UPDATES = 0
@@ -175,7 +175,14 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
     _attr_icon = "mdi:barcode-scan"
     # The list changes with every scan; keep it out of the history database.
     _unrecorded_attributes = frozenset(
-        {"items", "needs_fix", "needs_fix_count", "config_entry_id", "todo_entity_id"}
+        {
+            "items",
+            "needs_fix",
+            "needs_fix_count",
+            "not_in_pantry_count",
+            "config_entry_id",
+            "todo_entity_id",
+        }
     )
 
     def __init__(self, coordinator: KrogerRestockCoordinator) -> None:
@@ -232,6 +239,12 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
             "connections": sync.status() if sync else None,
             "needs_fix": needs_fix,
             "needs_fix_count": len(needs_fix),
+            # Items waiting for "Link to pantry item" (bulk "Order all").
+            "not_in_pantry_count": sum(
+                1
+                for i in coordinator.items
+                if i.tandoor and i.status == ItemStatus.LINK_PANTRY
+            ),
             "config_entry_id": coordinator.config_entry.entry_id,
             "todo_entity_id": todo,
         }
@@ -292,6 +305,13 @@ def _tandoor_row(item: ListItem) -> dict[str, object] | None:
         "pantry_state": pantry.get("state"),
         "checked": pantry_checked_label(item),
         "food": item.tandoor.get("food_name"),
+        # Cleaned words for the pickers' search boxes (editable there).
+        "search": food_search(item),
+        # How the pantry product was found: remembered, name, auto, linked.
+        "pantry_link": pantry.get("link"),
+        # For a row waiting on a pantry decision: the Kroger product it would
+        # use (or the recommended one), {product_id, name, reason}.
+        "kroger": item.tandoor.get("kroger"),
     }
 
 

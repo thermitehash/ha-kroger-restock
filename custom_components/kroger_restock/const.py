@@ -102,6 +102,8 @@ DECISION_ORDER: Final = "order"
 DECISION_SKIP: Final = "skip"
 DECISION_HAVE_IT: Final = "have_it"
 PANTRY_DECISIONS: Final = (DECISION_ORDER, DECISION_SKIP, DECISION_HAVE_IT)
+# Order every Tandoor item still waiting for a pantry link.
+SERVICE_ORDER_UNLINKED: Final = "order_not_in_pantry"
 # A Tandoor item that's already in the cart: Add more / Skip.
 SERVICE_ALREADY_IN_CART: Final = "already_in_cart_decision"
 DECISION_ADD_MORE: Final = "add_more"
