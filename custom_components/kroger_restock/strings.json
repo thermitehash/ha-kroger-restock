@@ -778,7 +778,7 @@
         },
         "picks": {
           "name": "Picks",
-          "description": "List of {product_id, quantity}; quantity 0 means not chosen."
+          "description": "List of products, each with product_id and quantity; quantity 0 means not chosen."
         },
         "config_entry_id": {
           "name": "[%key:component::kroger_restock::services::scan_upc::fields::config_entry_id::name%]",
