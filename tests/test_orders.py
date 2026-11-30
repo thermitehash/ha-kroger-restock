@@ -46,6 +46,7 @@ from .test_order_email import (
     RECEIPT_TEXT,
     SHORTED_HTML,
     SUBJECTS,
+    SUBSTITUTIONS_HTML,
 )
 
 PLACED_TEXT = CONFIRMED_TEXT
@@ -439,6 +440,58 @@ async def test_shorted_items_matched_and_notified(
     assert "Missing: Simple Truth Organic Large Brown Eggs 12 ct" in message
     assert "Uncheck them on the list" in message
     assert len(fake_api.cart_calls) == 2  # nothing re-pushed
+
+
+async def test_substitution_details_link_original_item(
+    hass: HomeAssistant,
+    tracking: MockConfigEntry,
+    imap_entry: MockConfigEntry,
+    mailbox: dict[str, str],
+    fake_api: FakeKrogerApi,
+) -> None:
+    ids = await setup_cart(hass, fake_api)
+    events = async_capture_events(hass, EVENT_ORDER_UPDATE)
+    await deliver(
+        hass, imap_entry, mailbox, "Your order is ready for pickup!", SUBSTITUTIONS_HTML
+    )
+    data = events[0].data
+    # Existing fields are unchanged: the raw lines are still there.
+    assert len(data["substitutions"]) == 5
+    milk, coke, eggs = data["substitution_details"]
+    # Not on the list: nothing to link, only what the email says.
+    assert milk["original"] == {
+        "name": "Kroger Whole Milk 1 gal",
+        "quantity": 2,
+        "upc": None,
+        "price": None,
+        "item_id": None,
+        "product_id": None,
+    }
+    assert milk["replacement"]["upc"] == "0001111041700"
+    # On the list: item ID, UPC and product ID come from the list item.
+    assert coke["original"]["item_id"] == ids["Coca-Cola Classic Soda"]
+    assert coke["original"]["upc"] == "0004900002891"
+    assert coke["original"]["product_id"] == "0004900002891"
+    assert coke["replacement"] == {
+        "name": "Pepsi Cola Soda 12 pk",
+        "quantity": None,
+        "upc": None,
+        "price": None,
+    }
+    assert eggs["original"]["item_id"] == ids["Simple Truth Organic Large Brown Eggs"]
+    assert eggs["replacement"]["quantity"] == 1
+
+
+async def test_order_update_without_substitutions_has_empty_details(
+    hass: HomeAssistant,
+    tracking: MockConfigEntry,
+    imap_entry: MockConfigEntry,
+    mailbox: dict[str, str],
+) -> None:
+    events = async_capture_events(hass, EVENT_ORDER_UPDATE)
+    await deliver(hass, imap_entry, mailbox, SUBJECTS["confirmed"], PLACED_TEXT)
+    assert events[0].data["substitutions"] == []
+    assert events[0].data["substitution_details"] == []
 
 
 async def test_shorted_items_never_readded_automatically(

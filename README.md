@@ -721,6 +721,36 @@ automatic re-adding is disabled), `substitutions`, `email` (which kind of
 email: `placed`, `ready`, `completed`, …; replaces `subject`, which carried
 first names), `config_entry_id`.
 
+`substitution_details` (new in v0.18.3) is the same substitutions, split
+into what was ordered and what replaces it. One entry per substitution the
+layout allows splitting (`Original → Replacement`, `->`, `replaced with`,
+`substituted with`, `swapped for`, or an `Ordered:` / `Substitute:` pair of
+lines); a line it can't split stays only in `substitutions`. Empty when the
+email has none.
+
+```yaml
+substitution_details:
+  - text: "2 x Kroger Whole Milk 1 gal → Kroger 2% Milk 1 gal (UPC 0001111041700) $3.49"
+    original:
+      name: Kroger Whole Milk 1 gal
+      quantity: 2
+      upc: "0001111040600"   # from your list item when the email has none
+      price: null
+      item_id: 3f2a…          # the Kroger Restock list item, when it matches
+      product_id: "0001111040600"
+    replacement:
+      name: Kroger 2% Milk 1 gal
+      quantity: null
+      upc: "0001111041700"   # only when the email shows it; never looked up
+      price: 3.49
+```
+
+The original is matched to items Kroger Restock put in the cart (the same
+matching as `shorted_item_ids`); anything added in the Kroger app has
+`item_id: null`. The replacement only carries what the email says. Like the
+rest of substitution parsing this is **experimental**: no real Kroger email
+with substitutions has been seen yet.
+
 ### Limitations
 
 - Parsing depends on Kroger's wording, which can change and may differ by
@@ -1293,6 +1323,7 @@ These come from Kroger's public API:
 | Tandoor import, pantry check, history ranking, check-off | New in v0.18.0; tested against fakes shaped from the Tandoor 2.7.8 and Grocy 4.7.1 schemas; not yet run against the real apps |
 | Tandoor items already in the cart: ask instead of adding; reset on the order-confirmed email | New in v0.18.1; unit tests with sample order emails; not yet live |
 | Unlinked foods: not in pantry → Kroger; one confident candidate auto-linked; cleaned food names; bulk order | New in v0.18.2 after the first live import (every item waited on "Link to pantry item"); unit tests; not yet re-run live |
+| `substitution_details` on `kroger_restock_order_update` (original linked to its list item) | New in v0.18.3; tested with synthetic emails only. No real Kroger substitution email seen yet |
 | Shortcut Perform Action returning response data | **Verified live** (HA iOS app: the `scan_upc` response JSON reached the Shortcut) |
 | Whether the cart accepts an out-of-stock UPC | Unknown (`tests/test_live_cart.py`, run locally). The integration never pushes out-of-stock items either way |
 | Refresh-token lifetime | Unknown |

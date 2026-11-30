@@ -2,6 +2,31 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.3: structured substitutions on the order-update event
+
+- **A new event key, `substitution_details`; `substitutions` is unchanged**
+  (same raw lines), so existing automations keep working. Not stored on the
+  order or the sensor: the request was the event, and the sensor attribute
+  stays as it was.
+- **The replacement's UPC is never looked up.** Kroger's emails don't carry
+  product IDs, and searching the product API by name could return the wrong
+  product; a wrong UPC is worse than none. It's filled only when the email
+  line shows `UPC …`.
+- **The original's item ID, UPC and product ID come from the list item** it
+  matches (the existing shorted-item matcher: in-cart/received items with a
+  product ID, unique best match). The email's own UPC wins if it has one.
+- **Each side has `name`, `quantity`, `upc`, `price`** (null when absent),
+  plus `item_id` / `product_id` on the original, and `text` holds the raw
+  line(s). Fixed keys, so templates don't need `is defined`.
+- **Layouts recognised:** an arrow (`→`, `->`, `=>`), "replaced with/by",
+  "substituted with/by", "swapped for/with" on one line, or a labelled pair
+  of lines (`Ordered:` / `Original:` / `Instead of:` with `Substitute:` /
+  `Replacement:` / `You'll receive:`). These are common layouts, not
+  Kroger's: no real substitution email has been seen. A line with no
+  recognised layout stays only in `substitutions`.
+- **Patch version (0.18.3):** additive event data, no behaviour or settings
+  change.
+
 ## v0.18.2: unlinked foods don't block the import
 
 - **Each picked product is its own list item** (cart line), with `group`

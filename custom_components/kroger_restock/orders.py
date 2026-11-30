@@ -590,6 +590,7 @@ class OrderWatcher:
                 "shorted_item_ids": {n: i.id for n, i in matched.items()},
                 "readded_item_ids": readded,
                 "substitutions": parsed.substitutions or [],
+                "substitution_details": self._substitution_details(parsed),
                 "email": order.last_email,
                 "config_entry_id": coordinator.config_entry.entry_id,
             },
@@ -696,6 +697,35 @@ class OrderWatcher:
             len(result["out_of_stock"]),
         )
         self.coordinator.mark_changed()
+
+    def _substitution_details(self, parsed: OrderEmail) -> list[dict[str, Any]]:
+        """Structured substitutions, with the original linked to its list item.
+
+        The original is looked up among the items Kroger Restock put in the
+        cart (same matching as shorted items), which gives its item ID, UPC
+        and Kroger product ID. The replacement only has what the email says:
+        nothing is looked up, so a UPC is never guessed.
+        """
+        details: list[dict[str, Any]] = []
+        for detail in parsed.substitution_details or []:
+            original = dict(detail["original"])
+            item = (
+                self._match_shorted([original["name"]]).get(original["name"])
+                if original["name"]
+                else None
+            )
+            original["item_id"] = item.id if item else None
+            original["product_id"] = item.product_id if item else None
+            if item is not None and original["upc"] is None:
+                original["upc"] = item.upc
+            details.append(
+                {
+                    "text": detail["text"],
+                    "original": original,
+                    "replacement": dict(detail["replacement"]),
+                }
+            )
+        return details
 
     def _match_shorted(self, names: list[str]) -> dict[str, ListItem]:
         candidates = [

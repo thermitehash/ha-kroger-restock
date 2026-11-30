@@ -18,6 +18,7 @@ from enum import StrEnum
 import html
 from html.parser import HTMLParser
 import re
+from typing import Any
 
 # Sender domains of Kroger-family banners. Kroger's transactional order
 # emails come from email@e.krogermail.com. More senders (domains or full
@@ -226,6 +227,28 @@ _PRICE = re.compile(r"\s*-?\$\s?\d+(?:[.,]\d{2})?")
 _JUNK_LINE = re.compile(r"^[\W\d_]*$")
 _MAX_SECTION_LINES = 40
 
+# One substitution on one line: "Whole Milk 1 gal → 2% Milk 1 gal",
+# "A -> B", "A replaced with B", "A substituted with B", "A swapped for B".
+_SUB_ARROW = re.compile(
+    r"\s*(?:→|⟶|➔|->|=>|\breplaced (?:with|by)\b|"
+    r"\bsubstituted (?:with|by)\b|\bswapped (?:for|with)\b)\s*",
+    re.I,
+)
+# Or labelled, on two lines (either order): "Ordered: A" / "Substitute: B".
+_SUB_ORIGINAL_LABEL = re.compile(
+    r"^(?:you ordered|ordered|original(?: item)?|requested|instead of)\s*:\s*(.+)$",
+    re.I,
+)
+_SUB_REPLACEMENT_LABEL = re.compile(
+    r"^(?:replacement|replaced (?:with|by)|substitut(?:e|ion|ed(?: with)?)|"
+    rf"you(?:{_APOS}ll| will)? (?:receive|get)|received)\s*:\s*(.+)$",
+    re.I,
+)
+_UPC = re.compile(r"[\s(\[,;-]*\bUPC\s*(?:#|:)?\s*(\d{8,14})\b[)\]]?", re.I)
+_QTY_LEAD = re.compile(r"^(?:qty:?\s*)?(\d+)\s*(?:x|×|ea\.?)?\s+", re.I)
+_QTY_TAIL = re.compile(r"\s*(?:qty:?\s*|x\s*|×\s*)(\d+)\s*$", re.I)
+_PRICE_VALUE = re.compile(r"-?\$\s?(\d+(?:[.,]\d{2})?)")
+
 
 @dataclass(slots=True)
 class OrderEmail:
@@ -245,6 +268,9 @@ class OrderEmail:
     # section was there but empty.
     shorted: list[str] | None = None
     substitutions: list[str] | None = None
+    # The same substitutions, split into original and replacement where the
+    # line's layout allows it (see parse_substitution). None as above.
+    substitution_details: list[dict[str, Any]] | None = None
     item_count: int | None = None
     total: float | None = None
     fee: float | None = None
@@ -500,6 +526,83 @@ def _section(
     return found
 
 
+def _sub_side(text: str) -> dict[str, Any]:
+    """Name, quantity, UPC and price of one side of a substitution."""
+    upc = None
+    if match := _UPC.search(text):
+        upc = match.group(1)
+        text = text[: match.start()] + text[match.end() :]
+    price = None
+    if match := _PRICE_VALUE.search(text):
+        price = float(match.group(1).replace(",", "."))
+        text = _PRICE.sub("", text)
+    quantity = None
+    text = text.strip(" -•*·:\t")
+    if match := _QTY_LEAD.match(text):
+        quantity = int(match.group(1))
+        text = text[match.end() :]
+    elif match := _QTY_TAIL.search(text):
+        quantity = int(match.group(1))
+        text = text[: match.start()]
+    return {
+        "name": text.strip(" -•*·:\t") or None,
+        "quantity": quantity,
+        "upc": upc,
+        "price": price,
+    }
+
+
+def parse_substitution(line: str) -> dict[str, Any] | None:
+    """Split one substitution line into original and replacement.
+
+    Returns None when the line has no recognised separator: the raw text is
+    still in ``substitutions``. No real Kroger email with substitutions has
+    been seen yet, so the layouts are the common ones, not Kroger's.
+    """
+    parts = _SUB_ARROW.split(line, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    original, replacement = _sub_side(parts[0]), _sub_side(parts[1])
+    if not original["name"] or not replacement["name"]:
+        return None
+    return {"text": line, "original": original, "replacement": replacement}
+
+
+def _substitution_details(lines: list[str] | None) -> list[dict[str, Any]] | None:
+    """Structured substitutions from a section's raw lines."""
+    if lines is None:
+        return None
+    details: list[dict[str, Any]] = []
+    pending: dict[str, tuple[str, str]] = {}
+    for line in lines:
+        if (detail := parse_substitution(line)) is not None:
+            details.append(detail)
+            pending.clear()
+            continue
+        if match := _SUB_ORIGINAL_LABEL.match(line):
+            pending["original"] = (line, match.group(1))
+        elif match := _SUB_REPLACEMENT_LABEL.match(line):
+            pending["replacement"] = (line, match.group(1))
+        else:
+            continue
+        if len(pending) == 2:
+            original, replacement = (
+                _sub_side(pending["original"][1]),
+                _sub_side(pending["replacement"][1]),
+            )
+            if original["name"] and replacement["name"]:
+                details.append(
+                    {
+                        "text": f"{pending['original'][0]} / "
+                        f"{pending['replacement'][0]}",
+                        "original": original,
+                        "replacement": replacement,
+                    }
+                )
+            pending.clear()
+    return details
+
+
 def parse_order_email(subject: str, text: str) -> OrderEmail:
     """Extract order status and details from one email."""
     lines = email_to_lines(text or "")
@@ -535,6 +638,7 @@ def parse_order_email(subject: str, text: str) -> OrderEmail:
     elif status == OrderStatus.READY or _PICKUP_BODY.search(body):
         modality = "pickup"
 
+    substitutions = _section(lines, _SUBSTITUTION_HEADER, clean=False)
     return OrderEmail(
         status=status,
         order_number=order_number,
@@ -546,7 +650,8 @@ def parse_order_email(subject: str, text: str) -> OrderEmail:
         fee=fee,
         modality=modality,
         shorted=_section(lines, _SHORTED_HEADER, clean=True),
-        substitutions=_section(lines, _SUBSTITUTION_HEADER, clean=False),
+        substitutions=substitutions,
+        substitution_details=_substitution_details(substitutions),
         item_count=item_count,
         total=total,
         subtotal=_money(_SUBTOTAL, body),

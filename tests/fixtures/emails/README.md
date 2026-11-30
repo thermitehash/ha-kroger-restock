@@ -17,5 +17,6 @@ up.
 | `07_developer_verify.txt` | Kroger Developers verification email (must be ignored) |
 | `synthetic_ready_shorted.html` | Invented out-of-stock + substitution sections (no real email has shown these) |
 | `synthetic_changes.txt` | Invented "changes to your order" email |
+| `synthetic_substitutions.html` | Invented substitution layouts: arrow with quantity/UPC/price, "replaced with", labelled two-line pair, and a line with no layout |
 
 Subjects and senders are defined in `tests/test_order_email.py`.

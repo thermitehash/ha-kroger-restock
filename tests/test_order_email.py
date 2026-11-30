@@ -20,6 +20,7 @@ from custom_components.kroger_restock.order_email import (
     is_kroger_sender,
     is_order_sender,
     parse_order_email,
+    parse_substitution,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "emails"
@@ -57,6 +58,7 @@ INSTACART_RECEIPT_TEXT = fixture("06_instacart_receipt.txt")
 DEVELOPER_TEXT = fixture("07_developer_verify.txt")
 SHORTED_HTML = fixture("synthetic_ready_shorted.html")
 CHANGES_TEXT = fixture("synthetic_changes.txt")
+SUBSTITUTIONS_HTML = fixture("synthetic_substitutions.html")
 
 
 # --- Kroger email patterns (synthetic fixtures 1-8) ---------------------------
@@ -75,6 +77,7 @@ def test_pickup_confirmed_current() -> None:
     # "We'll notify you if substitutions are needed" is not a substitution
     # section, and the email has no item list: both unknown, not empty.
     assert parsed.substitutions is None
+    assert parsed.substitution_details is None
     assert parsed.shorted is None
 
 
@@ -214,6 +217,83 @@ def test_synthetic_ready_with_shorted_and_substitutions() -> None:
         "Coca-Cola Classic Soda 12 pk",
     ]
     assert parsed.substitutions == ["Kroger Whole Milk 1 gal → Kroger 2% Milk 1 gal"]
+    assert parsed.substitution_details == [
+        {
+            "text": "Kroger Whole Milk 1 gal → Kroger 2% Milk 1 gal",
+            "original": side("Kroger Whole Milk 1 gal"),
+            "replacement": side("Kroger 2% Milk 1 gal"),
+        }
+    ]
+
+
+def side(
+    name: str,
+    quantity: int | None = None,
+    upc: str | None = None,
+    price: float | None = None,
+) -> dict[str, object]:
+    return {"name": name, "quantity": quantity, "upc": upc, "price": price}
+
+
+def test_synthetic_substitution_layouts() -> None:
+    parsed = parse_order_email("Your order is ready for pickup!", SUBSTITUTIONS_HTML)
+    # The raw lines are unchanged: every line, including the one with no layout.
+    assert len(parsed.substitutions) == 5
+    assert parsed.substitutions[-1] == "Bakery item adjusted at store"
+    assert [(d["original"], d["replacement"]) for d in parsed.substitution_details] == [
+        (
+            side("Kroger Whole Milk 1 gal", quantity=2),
+            side("Kroger 2% Milk 1 gal", upc="0001111041700", price=3.49),
+        ),
+        (side("Coca-Cola Classic Soda 12 pk"), side("Pepsi Cola Soda 12 pk")),
+        (
+            side("Simple Truth Organic Large Brown Eggs 12 ct"),
+            side("Kroger Grade A Large Brown Eggs 12 ct", quantity=1),
+        ),
+    ]
+    assert parsed.substitution_details[2]["text"] == (
+        "Ordered: Simple Truth Organic Large Brown Eggs 12 ct / "
+        "Substitute: Kroger Grade A Large Brown Eggs 12 ct Qty: 1"
+    )
+
+
+def test_substitution_section_present_but_empty() -> None:
+    parsed = parse_order_email(
+        "Changes to your order",
+        "Your order 112233445566\n\nSubstitutions:\n\n\nTotal $1.00",
+    )
+    assert parsed.substitutions == []
+    assert parsed.substitution_details == []
+
+
+@pytest.mark.parametrize(
+    ("line", "original", "replacement"),
+    [
+        ("Milk -> Oat Milk", side("Milk"), side("Oat Milk")),
+        ("Milk => Oat Milk x2", side("Milk"), side("Oat Milk", quantity=2)),
+        ("Bread substituted with Rye Bread", side("Bread"), side("Rye Bread")),
+        ("Bread substituted by Rye Bread", side("Bread"), side("Rye Bread")),
+        ("Bread replaced by Rye Bread", side("Bread"), side("Rye Bread")),
+        ("Apples swapped for Pears", side("Apples"), side("Pears")),
+        (
+            "Qty: 3 Yogurt UPC: 0001111085000 → Greek Yogurt [UPC 0001111085111]",
+            side("Yogurt", quantity=3, upc="0001111085000"),
+            side("Greek Yogurt", upc="0001111085111"),
+        ),
+    ],
+)
+def test_parse_substitution(
+    line: str, original: dict[str, object], replacement: dict[str, object]
+) -> None:
+    detail = parse_substitution(line)
+    assert detail == {"text": line, "original": original, "replacement": replacement}
+
+
+@pytest.mark.parametrize(
+    "line", ["Bakery item adjusted at store", "→ Oat Milk", "Milk →", "$3.49 → $2.99"]
+)
+def test_parse_substitution_without_layout(line: str) -> None:
+    assert parse_substitution(line) is None
 
 
 def test_synthetic_changes_email() -> None:
