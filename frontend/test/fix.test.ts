@@ -59,9 +59,14 @@ describe("Fix pop-up", () => {
   it("picking resolves the item and closes", async () => {
     const resolved = { result: "in_cart", name: "Kroger Milk 3", aisle: "Aisle 12", pushed: true };
     const { dialog, calls, done } = await open({ candidates }, { resolve_item: resolved });
-    qa(dialog, "button.match")[3].click();
+    qa(dialog, "button.match")[3].click(); // choosing doesn't close the picker
+    await dialog.updateComplete;
+    expect(done).toHaveLength(0);
+    (q(dialog, "button.use") as HTMLElement).click();
     await vi.waitFor(() => expect(done).toHaveLength(1));
-    expect(calls).toEqual([{ service: "resolve_item", data: { item_id: "i1", product_id: "0001111041703" } }]);
+    expect(calls).toEqual([
+      { service: "resolve_item", data: { item_id: "i1", product_id: "0001111041703", quantity: 1 } },
+    ]);
     expect(done[0]).toEqual({ response: resolved, kind: "resolve" });
     expect(document.querySelector("kroger-restock-fix")).toBeNull();
   });
@@ -69,6 +74,8 @@ describe("Fix pop-up", () => {
   it("a failed pick stays open with the error", async () => {
     const { dialog, done } = await open({ candidates }, { resolve_item: new Error("Product not found") });
     qa(dialog, "button.match")[0].click();
+    await dialog.updateComplete;
+    (q(dialog, "button.use") as HTMLElement).click();
     await vi.waitFor(() => expect(q(dialog, ".error")?.textContent).toBe("Product not found"));
     expect(done).toHaveLength(0);
     expect(document.querySelector("kroger-restock-fix")).not.toBeNull();

@@ -28,6 +28,7 @@ from .const import (
     ATTR_LIMIT,
     ATTR_MISSING,
     ATTR_NAME,
+    ATTR_PICKS,
     ATTR_PRODUCT_ID,
     ATTR_QUANTITY,
     ATTR_QUERY,
@@ -46,11 +47,14 @@ from .const import (
     SERVICE_CART_CHECK,
     SERVICE_CHECK_CART_ITEM,
     SERVICE_CHECK_STOCK,
+    SERVICE_CHOOSE_PRODUCTS,
+    SERVICE_CONFIRM_QUANTITY,
     SERVICE_FORGET_HISTORY,
     SERVICE_IMPORT_TANDOOR,
     SERVICE_LINK_PANTRY,
     SERVICE_LOOKUP_PRODUCT,
     SERVICE_MARK_CART_RECEIVED,
+    SERVICE_ORDER_UNLINKED,
     SERVICE_PANTRY_DECISION,
     SERVICE_PRINT_LIST,
     SERVICE_READD_ITEM,
@@ -111,6 +115,36 @@ RESOLVE_SCHEMA = vol.Schema(
         **_ALREADY,
         vol.Required(ATTR_ITEM_ID): cv.string,
         vol.Required(ATTR_PRODUCT_ID): vol.All(vol.Coerce(str), cv.string),
+        vol.Optional(ATTR_QUANTITY): vol.All(vol.Coerce(int), vol.Range(min=1, max=99)),
+    }
+)
+CHOOSE_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Required(ATTR_PICKS): vol.All(
+            cv.ensure_list,
+            [
+                vol.Schema(
+                    {
+                        vol.Required(ATTR_PRODUCT_ID): vol.All(
+                            vol.Coerce(str), cv.string
+                        ),
+                        vol.Required(ATTR_QUANTITY): vol.All(
+                            vol.Coerce(int), vol.Range(min=0, max=99)
+                        ),
+                    }
+                )
+            ],
+            vol.Length(min=1, max=10),
+        ),
+    }
+)
+CONFIRM_QUANTITY_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Optional(ATTR_QUANTITY): vol.All(vol.Coerce(int), vol.Range(min=1, max=99)),
     }
 )
 SYNC_SCHEMA = vol.Schema(_ENTRY)
@@ -180,6 +214,7 @@ SEARCH_SCHEMA = vol.Schema(
         vol.Optional(ATTR_LIMIT, default=5): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=10)
         ),
+        vol.Optional(ATTR_ITEM_ID): cv.string,
     }
 )
 SET_QUANTITY_SCHEMA = vol.All(
@@ -260,11 +295,26 @@ async def _add_item(call: ServiceCall) -> ServiceResponse:
     return _maybe(call, response)
 
 
+async def _choose_products(call: ServiceCall) -> ServiceResponse:
+    response = await _coordinator(call).async_choose(
+        call.data[ATTR_ITEM_ID], call.data[ATTR_PICKS]
+    )
+    return _maybe(call, response)
+
+
+async def _confirm_quantity(call: ServiceCall) -> ServiceResponse:
+    response = await _coordinator(call).async_confirm_quantity(
+        call.data[ATTR_ITEM_ID], call.data.get(ATTR_QUANTITY)
+    )
+    return _maybe(call, response)
+
+
 async def _resolve_item(call: ServiceCall) -> ServiceResponse:
     response = await _coordinator(call).async_resolve(
         call.data[ATTR_ITEM_ID],
         call.data[ATTR_PRODUCT_ID],
         already_in_cart=call.data[ATTR_ALREADY_IN_CART],
+        quantity=call.data.get(ATTR_QUANTITY),
     )
     return _maybe(call, response)
 
@@ -317,7 +367,7 @@ async def _set_quantity(call: ServiceCall) -> ServiceResponse:
 
 async def _search_products(call: ServiceCall) -> ServiceResponse:
     result = await _coordinator(call).async_search_products(
-        call.data[ATTR_QUERY], call.data[ATTR_LIMIT]
+        call.data[ATTR_QUERY], call.data[ATTR_LIMIT], call.data.get(ATTR_ITEM_ID)
     )
     return _maybe(call, result)
 
@@ -352,6 +402,10 @@ async def _pantry_decision(call: ServiceCall) -> ServiceResponse:
         call.data[ATTR_ITEM_ID], call.data[ATTR_DECISION]
     )
     return _maybe(call, result)
+
+
+async def _order_unlinked(call: ServiceCall) -> ServiceResponse:
+    return _maybe(call, await _tandoor(call).async_order_unlinked())
 
 
 async def _already_in_cart(call: ServiceCall) -> ServiceResponse:
@@ -394,6 +448,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_LINK_PANTRY, _link_pantry, LINK_PANTRY_SCHEMA),
         (SERVICE_PANTRY_DECISION, _pantry_decision, PANTRY_DECISION_SCHEMA),
         (SERVICE_ALREADY_IN_CART, _already_in_cart, ALREADY_IN_CART_SCHEMA),
+        (SERVICE_ORDER_UNLINKED, _order_unlinked, SYNC_SCHEMA),
+        (SERVICE_CONFIRM_QUANTITY, _confirm_quantity, CONFIRM_QUANTITY_SCHEMA),
+        (SERVICE_CHOOSE_PRODUCTS, _choose_products, CHOOSE_SCHEMA),
         (SERVICE_FORGET_HISTORY, _forget_history, SYNC_SCHEMA),
         (SERVICE_MARK_CART_RECEIVED, _mark_cart_received, MARK_RECEIVED_SCHEMA),
     ):

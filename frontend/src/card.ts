@@ -5,9 +5,9 @@ import { LitElement, css, html, nothing, type PropertyValues, type TemplateResul
 import "./camera";
 import type { RestockCameraScanner } from "./camera";
 import "./fix-dialog";
-import type { Candidate, RestockFixDialog } from "./fix-dialog";
+import type { Candidate, Need, RestockFixDialog } from "./fix-dialog";
 import "./pantry-dialog";
-import { decisionLine, type AlreadyInCart, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
+import { bulkLine, decisionLine, type AlreadyInCart, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
 import { NativeScanner, externalBus, nativeScannerAvailable } from "./native-scanner";
 import {
   classifyInput,
@@ -55,12 +55,32 @@ export interface RecentItem {
     pantry_state?: string | null;
     checked?: string | null;
     food?: string | null;
+    /** Cleaned search words (Grocy and Kroger pickers start with these). */
+    search?: string | null;
+    /** How the pantry product was found: remembered, name, auto, linked. */
+    pantry_link?: string | null;
+    /** While waiting on a pantry decision: the Kroger product it would use. */
+    kroger?: { product_id: string; name: string; reason?: string } | null;
+    /** How much to order and why, until it's in the cart. */
+    order?: string | null;
+    /** False: the package size couldn't be compared; 1 is a suggestion. */
+    order_comparable?: boolean;
+    /** What the picker's running total compares against. */
+    need?: Need | null;
+    /** The remembered combination, scaled to today's need. */
+    usual?: { text: string; picks: Candidate[] } | null;
   } | null;
+  /** Several products for one ingredient: one cart line each (this row first). */
+  lines?: Array<{ item_id: string; name: string; size?: string | null; quantity: number; status: string }> | null;
   /** Kroger Restock already put this in the cart; a Tandoor need waits. */
   already_in_cart?: AlreadyInCart | null;
 }
 
-const PANTRY_MODES: Record<string, PantryMode> = { link_pantry: "link", check_pantry: "check" };
+const PANTRY_MODES: Record<string, PantryMode> = {
+  link_pantry: "link",
+  check_pantry: "check",
+  confirm_quantity: "quantity",
+};
 
 /** Where the card's own files (the .wasm reader) are served from. */
 function assetBase(): { base: string; version: string } {
@@ -87,6 +107,7 @@ export class KrogerRestockCard extends LitElement {
     _busy: { state: true },
     _text: { state: true },
     _confirmRemove: { state: true },
+    _confirmBulk: { state: true },
     _scanning: { state: true },
   };
 
@@ -96,6 +117,7 @@ export class KrogerRestockCard extends LitElement {
   _busy = false;
   _text = "";
   _confirmRemove?: string;
+  _confirmBulk = false;
   _scanning = false;
 
   private native?: NativeScanner;
@@ -169,6 +191,11 @@ export class KrogerRestockCard extends LitElement {
   get items(): RecentItem[] {
     const items = this.stateObj?.attributes?.items;
     return Array.isArray(items) ? items : [];
+  }
+
+  /** Items waiting for "Link to pantry item" (bulk "Order all"). */
+  get notInPantryCount(): number {
+    return Number(this.stateObj?.attributes?.not_in_pantry_count ?? 0);
   }
 
   /** Every item waiting for a product pick, oldest first. */
@@ -371,12 +398,17 @@ export class KrogerRestockCard extends LitElement {
   }
 
   /** Open the pantry pop-up (link a Grocy product, or Order / Skip / Have it). */
-  openPantry(item: RecentItem, progress?: { index: number; total: number }): RestockPantryDialog {
+  openPantry(
+    item: RecentItem,
+    progress?: { index: number; total: number },
+    mode?: PantryMode,
+  ): RestockPantryDialog {
     document.querySelector("kroger-restock-pantry")?.remove();
     const dialog = document.createElement("kroger-restock-pantry") as RestockPantryDialog;
     dialog.item = item;
-    dialog.mode = item.already_in_cart ? "cart" : (PANTRY_MODES[item.status] ?? "check");
+    dialog.mode = mode ?? (item.already_in_cart ? "cart" : (PANTRY_MODES[item.status] ?? "check"));
     dialog.progress = progress;
+    dialog.bulkCount = this.notInPantryCount;
     dialog.callService = (service, data) => this.callService(service, data);
     dialog.onDone = (response) => this.show(decisionLine(response, item.name));
     document.body.appendChild(dialog);
@@ -396,6 +428,42 @@ export class KrogerRestockCard extends LitElement {
       this._busy = true;
       try {
         this.show(decisionLine(await this.callService("pantry_decision", { item_id: item.item_id, decision }), item.name));
+      } catch (err) {
+        this.showError(err);
+      } finally {
+        this._busy = false;
+      }
+    });
+  }
+
+  /** "Order N" on a row whose package size couldn't be compared. */
+  async confirmQuantity(item: RecentItem): Promise<void> {
+    await this.enqueue(async () => {
+      this._busy = true;
+      try {
+        const response = await this.callService("confirm_quantity", { item_id: item.item_id, quantity: item.quantity });
+        this.show(resultLine(response));
+      } catch (err) {
+        this.showError(err);
+      } finally {
+        this._busy = false;
+      }
+    });
+  }
+
+  /** "Order all not-in-pantry items": first tap asks, second tap orders. */
+  async orderAllNotInPantry(): Promise<void> {
+    if (!this._confirmBulk) {
+      this._confirmBulk = true;
+      window.clearTimeout(this.confirmTimer);
+      this.confirmTimer = window.setTimeout(() => (this._confirmBulk = false), REMOVE_CONFIRM_MS);
+      return;
+    }
+    this._confirmBulk = false;
+    await this.enqueue(async () => {
+      this._busy = true;
+      try {
+        this.show(bulkLine(await this.callService("order_not_in_pantry", {})));
       } catch (err) {
         this.showError(err);
       } finally {
@@ -475,7 +543,7 @@ export class KrogerRestockCard extends LitElement {
                 <ha-icon icon="mdi:barcode-scan"></ha-icon><span>Scan</span>
               </button>`
             : nothing}
-          ${this.renderFixButton()}
+          ${this.renderFixButton()} ${this.renderBulkButton()}
           ${config.shortcut
             ? html`<a
                 class="scan secondary"
@@ -553,6 +621,20 @@ export class KrogerRestockCard extends LitElement {
     return html`<div class="connections">${lines}</div>`;
   }
 
+  private renderBulkButton() {
+    const count = this.notInPantryCount;
+    if (!count) return nothing;
+    return html`<button
+      class="bulk ${this._confirmBulk ? "confirm" : ""}"
+      @click=${this.orderAllNotInPantry}
+      ?disabled=${this._busy}
+      title="Order every item still waiting for a pantry link"
+    >
+      <ha-icon icon="mdi:cart-arrow-down"></ha-icon>
+      <span>${this._confirmBulk ? `Order ${count} item${count === 1 ? "" : "s"}?` : `Order all not in pantry (${count})`}</span>
+    </button>`;
+  }
+
   private renderFixButton() {
     const count = this.needsFix.length;
     return html`<button
@@ -573,15 +655,32 @@ export class KrogerRestockCard extends LitElement {
     const review = item.status === "needs_review" || item.status === "unmatched";
     const t = item.tandoor;
     const incart = item.already_in_cart;
+    const waitingOnPantry = ["link_pantry", "check_pantry", "in_pantry"].includes(item.status);
+    // A pantry product found automatically (or none at all) can be linked later.
+    const canLink = !!t && (t.pantry_state === "not_in_pantry" || t.pantry_link === "auto");
     const pantryAction = item.status === "link_pantry" ? "Link" : item.status === "check_pantry" ? "Check" : "";
     const confirming = this._confirmRemove === item.item_id;
-    const name = [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
+    const grouped = !!item.lines?.length;
+    // An ingredient with several products is titled by the ingredient.
+    const name = grouped
+      ? t?.search || t?.food || item.name
+      : [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
     const outNow = item.status === "in_cart" && /out of stock/i.test(item.status_text ?? "");
     return html`<li class="row status-${item.status} ${outNow ? "out-now" : ""}">
       <div class="main">
         <div class="name">
-          <span>${name}</span>${item.quantity > 1 ? html`<span class="qty">×${item.quantity}</span>` : nothing}
+          <span>${name}</span>${item.quantity > 1 && !grouped ? html`<span class="qty">×${item.quantity}</span>` : nothing}
         </div>
+        ${grouped
+          ? html`<ul class="lines">
+              ${item.lines!.map(
+                (l) => html`<li>
+                  <span class="line-name">${l.name}</span>${l.size ? html` <span class="line-size">${l.size}</span>` : nothing}
+                  <span class="line-qty">×${l.quantity}</span>
+                </li>`,
+              )}
+            </ul>`
+          : nothing}
         <div class="sub">
           ${item.status_text ?? item.status}${item.at ? html` · ${relativeTime(item.at)}` : nothing}
         </div>
@@ -589,6 +688,30 @@ export class KrogerRestockCard extends LitElement {
           ? html`<div class="tandoor">
               <span class="chip">Tandoor</span>${t.note ? html`<span class="note">${t.note}</span>` : nothing}${t.checked
                 ? html`<span class="checked">${t.checked}</span>`
+                : nothing}
+            </div>`
+          : nothing}
+        ${t && t.pantry && !waitingOnPantry
+          ? html`<div class="pantry-line">
+              <span class="pantry-text">${t.pantry}</span>${canLink
+                ? html`<button class="link" @click=${() => this.openPantry(item, undefined, "link")}>Link</button>`
+                : nothing}
+            </div>`
+          : nothing}
+        ${t?.order
+          ? html`<div class="order-line ${t.order_comparable === false ? "guess" : ""}">${t.order}</div>`
+          : nothing}
+        ${actions && item.status === "confirm_quantity"
+          ? html`<div class="inline-actions">
+              <button class="text" @click=${() => this.confirmQuantity(item)} ?disabled=${this._busy}>
+                Order ${item.quantity}
+              </button>
+            </div>`
+          : nothing}
+        ${t?.kroger && waitingOnPantry
+          ? html`<div class="recommended">
+              <span class="label">Recommended:</span> ${t.kroger.name}${t.kroger.reason
+                ? html` <span class="reason">· ${t.kroger.reason}</span>`
                 : nothing}
             </div>`
           : nothing}
@@ -824,6 +947,69 @@ export class KrogerRestockCard extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    ul.lines {
+      list-style: none;
+      margin: 2px 0 0;
+      padding: 0 0 0 10px;
+      border-left: 2px solid var(--divider-color);
+      font-size: 13px;
+    }
+    ul.lines .line-size {
+      color: var(--secondary-text-color);
+    }
+    ul.lines .line-qty {
+      margin-left: 6px;
+      font-weight: 500;
+    }
+    .order-line {
+      margin-top: 2px;
+      font-size: 13px;
+      color: var(--primary-text-color);
+    }
+    .order-line.guess {
+      color: var(--warning-color, #ffa600);
+    }
+    .pantry-line,
+    .recommended {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 13px;
+      color: var(--secondary-text-color);
+    }
+    .recommended .label {
+      color: var(--primary-color);
+      font-weight: 500;
+    }
+    .pantry-line button.link {
+      border: none;
+      background: transparent;
+      color: var(--primary-color);
+      font: inherit;
+      font-weight: 500;
+      padding: 0 4px;
+      cursor: pointer;
+    }
+    .bulk {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 20px;
+      border: 1px solid var(--primary-color);
+      background: transparent;
+      color: var(--primary-color);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .bulk.confirm {
+      background: var(--primary-color);
+      color: var(--text-primary-color, #fff);
     }
     .incart {
       display: flex;

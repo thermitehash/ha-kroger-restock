@@ -102,6 +102,15 @@
     "pantry_decision": {
       "service": "mdi:fridge-outline"
     },
+    "choose_products": {
+      "service": "mdi:format-list-checks"
+    },
+    "confirm_quantity": {
+      "service": "mdi:counter"
+    },
+    "order_not_in_pantry": {
+      "service": "mdi:cart-arrow-down"
+    },
     "already_in_cart_decision": {
       "service": "mdi:cart-check"
     },

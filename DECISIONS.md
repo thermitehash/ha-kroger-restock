@@ -2,6 +2,82 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.2: unlinked foods don't block the import
+
+- **Each picked product is its own list item** (cart line), with `group`
+  pointing at the ingredient's row: cart pushes, the cart record ("already in
+  cart"), the purchase and cart tallies, stock checks and order
+  reconciliation all keep working per line, unchanged. The ingredient row is
+  the first product's line and keeps the Tandoor entries (checked off when
+  it's received).
+- **A product of a combination that's already in the cart** becomes an
+  "Already in cart" question on that row (per line); the other products go
+  to the cart. If every product is already there, the ingredient itself
+  waits as the question.
+- **A remembered combination opens the picker next time** ("Your usual",
+  prefilled) rather than ordering by itself: the request said "next time
+  the picker opens prefilled". A single remembered product still orders by
+  itself, as before. Scaling: each product's quantity × new need ÷ old need,
+  rounded up, when the need is in the same unit; otherwise as remembered.
+- **A single pick with untouched quantities lets the server size it** from
+  the package (0.18.2 order line); a quantity you set is sent and kept.
+- **The running total uses one package in the need's unit**, computed on
+  Home Assistant (same rules as the order line, butter sticks included) and
+  sent with each result, so the card doesn't duplicate unit logic.
+
+- **Package count compares same-kind units only** (standard factors:
+  volume, weight, count with "each" / "ct" / "dozen" as pieces); Tandoor's
+  own volume↔weight conversions aren't used for Kroger sizes (the request
+  said never). Kroger's "oz" is weight; "fl oz" is volume, so cups vs a
+  "16 oz" package is "can't compare".
+- **Word sizes are read** ("Half Gallon", "Gallon", "Each", "Dozen").
+- **A butter or margarine stick is 4 oz** (a food-specific unit fact, weight
+  to weight, so it doesn't break "never volume↔weight"); used for the Kroger
+  package count and the Grocy comparison. Foods whose name also says peanut,
+  almond, cashew, nut, apple, cocoa, shea or sunflower are left out. A stick
+  is never compared with a volume.
+- **The need is summed in the first entry's unit**; if entries can't be
+  summed (different kinds), it's "can't compare".
+- **Can't compare waits only in Ask when unsure** (new status
+  `confirm_quantity`, counted in Waiting on a decision and in Fix);
+  automatic mode orders the suggested 1, as the request said computed
+  counts go through.
+- **A stepper count is kept** through re-checks; it's dropped when another
+  product is picked (the count is worked out again), except a count set
+  before any product was chosen, which the first pick keeps. The Choose
+  sheet sends its count with the pick.
+- **The order line is shown until the item is in the cart**; afterwards
+  the cart record and the normal quantity rules apply.
+
+- **"Plausible" = at least half the words shared** (singular, case-insensitive;
+  shared / all words), **"confident" = at least two thirds**. A single
+  candidate below two thirds still asks: "butter" vs a pantry "peanut butter"
+  scores one half, and auto-linking it would wrongly say "in pantry" and
+  skip ordering, which is worse than one extra question.
+- **Not in pantry orders the recipe need, sized by the Kroger package**
+  (there's no Grocy purchase unit), the same sizing as Pantry check "off".
+- **An auto-link isn't stored** (only links you pick are remembered, as in
+  0.18.0): Grocy is filling up, and a better product may appear.
+- **Linking an item that's already past the pantry check** (ordered as not
+  in pantry) only remembers the link and updates the label; it never
+  re-checks or changes the cart.
+- **Exact and normalised name matches try the original name too**: "large
+  egg" still matches a pantry "Large Eggs" although its cleaned search
+  words are "egg".
+- **Name cleaning drops** text after the first comma, parenthesised text,
+  a leading amount and its unit ("1 1/2 cups"), prep words anywhere
+  (chopped, diced, minced, sliced, softened, melted, beaten, grated, divided,
+  optional, fresh, finely…), prep phrases (cut in/into chunks, to taste, at
+  room temperature…), and large/small/medium/extra only when they lead the
+  name. If nothing is left, the original is kept.
+- **The row's name is the cleaned name**; the original Tandoor name leads
+  the note, and stays the food's identity (links, matches, check-offs).
+- **"Order all not in pantry" = every item waiting on Link to pantry item**,
+  ordered as with Order anyway. Items that then need a Kroger product choice
+  stay in Fix; nothing is guessed.
+- **The Kroger lookup runs in parallel** with the Grocy calls and its result
+  is reused for ordering (no second search).
+
 ## v0.18.1: Tandoor items already in the cart
 
 - **Reset on the order-confirmed email (status `placed`)**, using that

@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.kroger_restock.connections import ConnectionProblem
 from custom_components.kroger_restock.const import DOMAIN, ItemSource, ItemStatus
+from custom_components.kroger_restock.pantry import clean_food_name
 from custom_components.kroger_restock.store import ListItem
 
 from .helpers import FakeKrogerApi, make_product
@@ -415,8 +416,12 @@ async def test_no_conversion_and_empty_pantry_orders_one_package(
     tandoor.add(3, "Butter", 2, "sticks")
     await run_import(hass)
     butter = by_name(connected, "Butter")
+    # A butter stick is 4 oz: 2 sticks fit in one 16 oz package.
     assert butter.status is ItemStatus.IN_CART
     assert butter.quantity == 1
+    assert butter.tandoor["order"]["line"] == (
+        "Need 2 sticks · Kroger: 16 oz = 4 sticks → order 1"
+    )
     assert fake_api.cart_lines == [("0000000000301", 1)]
 
 
@@ -515,8 +520,9 @@ async def test_unlinked_food_waits_and_link_is_remembered(
 ) -> None:
     kroger_products(fake_api)
     flour_in_grocy(grocy, have=3)
-    grocy.products[0]["name"] = "AP Flour (Kroger)"  # no name match
-    grocy.details[10]["product"]["name"] = "AP Flour (Kroger)"
+    grocy.products[0]["name"] = "Bread Flour"  # two plausible products
+    grocy.details[10]["product"]["name"] = "Bread Flour"
+    grocy.product(11, "Cake Flour")
     tandoor.add(1, "Flour", 1, "lb")
     await run_import(hass)
     flour = by_name(connected, "Flour")
@@ -786,7 +792,8 @@ async def test_decision_sensor_and_status_lines(
 ) -> None:
     kroger_products(fake_api)
     flour_in_grocy(grocy, have=3)
-    grocy.products[0]["name"] = "Something else"
+    grocy.products[0]["name"] = "Bread Flour"
+    grocy.product(11, "Cake Flour")
     tandoor.add(1, "Flour", 1, "lb")
     await run_import(hass)
     await hass.async_block_till_done()
@@ -1483,3 +1490,557 @@ async def test_add_more_after_the_order_joins_the_new_cart_row(
     assert result["item_id"] == new.id
     assert new.quantity == 2
     assert len([i for i in items(connected) if i.product_id == EGGS_ID]) == 2
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: unlinked foods, cleaned names, previews, bulk order
+
+NOT_IN_PANTRY = "Not in pantry (no pantry item)"
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("Velveeta cheese, cut in chunks", "Velveeta cheese"),
+        ("2 large eggs, beaten", "eggs"),
+        ("Butter, softened", "Butter"),
+        ("1 1/2 cups all-purpose flour", "all-purpose flour"),
+        ("fresh basil, chopped", "basil"),
+        ("medium onion (diced)", "onion"),
+        ("salt to taste", "salt"),
+        ("Eggs", "Eggs"),
+        ("finely minced", "finely minced"),  # nothing left: keep the original
+    ],
+)
+def test_food_names_are_cleaned(raw: str, clean: str) -> None:
+    assert clean_food_name(raw) == clean
+
+
+async def test_empty_grocy_catalog_goes_straight_to_kroger(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    assert grocy.products == []  # Pantry Hub hasn't filled Grocy yet
+    tandoor.add(2, "Eggs", 3)
+    tandoor.add(3, "Butter, softened", 1, "lb")
+    tandoor.add(1, "Flour", 2, "cups")
+    counts = await run_import(hass)
+    await hass.async_block_till_done()
+    assert not [i for i in items(connected) if i.status is ItemStatus.LINK_PANTRY]
+    eggs = by_name(connected, "Eggs")
+    butter = by_name(connected, "Butter, softened")
+    assert eggs.status is ItemStatus.IN_CART
+    assert butter.status is ItemStatus.IN_CART
+    assert butter.name == "Salted Butter"  # searched as "Butter"
+    assert "Butter" in fake_api.search_calls
+    for item in (eggs, butter):
+        assert item.tandoor["pantry"]["text"] == NOT_IN_PANTRY
+        assert item.tandoor["pantry"]["state"] == "not_in_pantry"
+    # Flour has two Kroger results and no history: a product choice, not a
+    # pantry wait.
+    assert by_name(connected, "Flour").status is ItemStatus.NEEDS_REVIEW
+    assert counts == {"imported": 3, "in_pantry": 0, "ordered": 2, "waiting": 1}
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == butter.id
+    )
+    assert row["tandoor"]["pantry"] == NOT_IN_PANTRY
+    assert row["tandoor"]["search"] == "Butter"
+    assert row["tandoor"]["note"].startswith("Butter, softened · ")
+
+
+async def test_one_confident_candidate_links_for_this_import_only(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    velveeta = make_product("0000000000401", "Velveeta Original Cheese", size="16 oz")
+    fake_api.add(velveeta)
+    fake_api.search_results["velveeta cheese"] = [velveeta]
+    grocy.product(40, "Velveeta Cheese Loaf", stock_qu=3)  # stock 0
+    tandoor.add(4, "Velveeta cheese, cut in chunks", 8, "oz")
+    await run_import(hass)
+    item = by_name(connected, "Velveeta cheese, cut in chunks")
+    assert item.tandoor["pantry"]["text"].startswith("Pantry: Velveeta Cheese Loaf · ")
+    assert item.tandoor["pantry"]["link"] == "auto"
+    assert item.status is ItemStatus.IN_CART
+    assert "food_links" not in connected.runtime_data.coordinator.data.tandoor
+
+
+async def test_several_candidates_wait_with_a_kroger_recommendation(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    connected.runtime_data.coordinator.data.purchase_tally = {
+        "0000000000102": {"count": 4, "first": "2026-06-01", "last": "2026-10-12"}
+    }
+    grocy.product(10, "Bread Flour")
+    grocy.product(11, "Cake Flour")
+    tandoor.add(1, "Flour", 2, "cups")
+    await run_import(hass)
+    await hass.async_block_till_done()
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.LINK_PANTRY
+    assert flour.tandoor["kroger"] == {
+        "product_id": "0000000000102",
+        "name": "Gold Medal All Purpose Flour",
+        "reason": "Bought 4× · last Oct 12",
+    }
+    attrs = hass.states.get(RECENT).attributes
+    assert attrs["not_in_pantry_count"] == 1
+    row = next(r for r in attrs["items"] if r["item_id"] == flour.id)
+    assert row["tandoor"]["kroger"]["name"] == "Gold Medal All Purpose Flour"
+    assert fake_api.cart_calls == []
+
+
+async def test_bulk_order_of_not_in_pantry_items(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    grocy.product(10, "Bread Flour")
+    grocy.product(11, "Cake Flour")
+    grocy.product(30, "Duck Eggs")
+    grocy.product(31, "Quail Eggs")
+    tandoor.add(1, "Flour", 2, "cups")
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    assert {i.status for i in items(connected) if i.tandoor} == {ItemStatus.LINK_PANTRY}
+    result = await call(hass, "order_not_in_pantry")
+    assert result["count"] == 2
+    assert result["ordered"] == 1 and result["waiting"] == 1
+    assert by_name(connected, "Eggs").status is ItemStatus.IN_CART
+    assert by_name(connected, "Flour").status is ItemStatus.NEEDS_REVIEW
+    assert (await call(hass, "order_not_in_pantry"))["count"] == 0
+
+
+async def test_linking_a_not_in_pantry_item_later_is_remembered(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    eggs = by_name(connected, "Eggs")
+    assert eggs.status is ItemStatus.IN_CART
+    grocy.product(30, "Farm Fresh Eggs", stock_qu=3)
+    result = await call(hass, "link_pantry", item_id=eggs.id, grocy_product_id=30)
+    assert result["result"] == "linked"
+    assert eggs.status is ItemStatus.IN_CART  # nothing else changes
+    assert eggs.tandoor["pantry"]["text"] == "Pantry: Farm Fresh Eggs"
+    data = connected.runtime_data.coordinator.data.tandoor
+    assert data["food_links"] == {"2": 30}
+    assert len(fake_api.cart_lines) == 1
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: how much to order
+
+
+@pytest.mark.parametrize(
+    ("need", "size", "count", "text", "comparable"),
+    [
+        (
+            [(6, "cups")],
+            "Half Gallon",
+            1,
+            "Need 6 cups (Broccoli Cheese Soup) · Kroger: Half Gallon = 8 cups → order 1",
+            True,
+        ),
+        (
+            [(3, "lb")],
+            "16 oz",
+            3,
+            "Need 3 lb (Broccoli Cheese Soup) · Kroger: 16 oz = 1 lb → order 3",
+            True,
+        ),
+        (
+            [(2, "")],
+            "12 ct",
+            1,
+            "Need 2 (Broccoli Cheese Soup) · Kroger: 12 ct = 12 → order 1",
+            True,
+        ),
+        ([(2, "cups")], "1 lb", 1, "Can't compare 2 cups with 1 lb — suggest 1", False),
+        (
+            [(2, "sticks")],
+            "16 oz",
+            1,
+            "Need 2 sticks (Broccoli Cheese Soup) · Kroger: 16 oz = 4 sticks → order 1",
+            True,
+        ),
+        (
+            [(6, "sticks")],
+            "1 lb",
+            2,
+            "Need 6 sticks (Broccoli Cheese Soup) · Kroger: 1 lb = 4 sticks → order 2",
+            True,
+        ),
+        (
+            [(2, "cups")],
+            None,
+            1,
+            "Can't compare 2 cups with the package size — suggest 1",
+            False,
+        ),
+    ],
+)
+def test_order_line(
+    need: list, size: str | None, count: int, text: str, comparable: bool
+) -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        food_conversions,
+        order_line,
+    )
+
+    line = order_line(
+        Decision("order", recipe_need=need),
+        size,
+        ["Broccoli Cheese Soup"],
+        food_conversions("Butter"),  # sticks only mean something for butter
+    )
+    assert (line.count, line.text, line.comparable) == (count, text, comparable)
+
+
+def test_sticks_only_for_butter() -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        food_conversions,
+        order_line,
+    )
+
+    need = Decision("order", recipe_need=[(2, "sticks")])
+    assert food_conversions("Margarine") and food_conversions("unsalted butter")
+    assert food_conversions("Peanut butter") == []
+    assert not order_line(
+        need, "16 oz", food=food_conversions("Peanut butter")
+    ).comparable
+    # A stick is weight: never compared with a volume.
+    assert not order_line(need, "1 qt", food=food_conversions("Butter")).comparable
+
+
+def test_order_line_with_pantry_stock() -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        order_line,
+    )
+
+    decision = Decision("order", needed=6, shortfall=4, stock_unit="cup")
+    line = order_line(decision, "Half Gallon")
+    assert line.text == "Have 2 cups · need 6 cups · short 4 cups → order 1"
+    factor = Decision(
+        "order", packages=2, from_factor=True, needed=3, shortfall=2.5, stock_unit="lb"
+    )
+    assert order_line(factor, "16 oz").count == 2  # Grocy's purchase factor wins
+
+
+def flour_sizes(fake_api: FakeKrogerApi) -> None:
+    five = make_product("0000000000101", "Kroger All Purpose Flour", size="5 lb")
+    two = make_product("0000000000102", "Gold Medal Flour", size="2 lb")
+    fake_api.add(five)
+    fake_api.add(two)
+    fake_api.search_results["flour"] = [five, two]
+
+
+async def test_row_shows_the_order_line_and_product_change_recomputes(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    flour_sizes(fake_api)
+    pantry_off(hass, connected)
+    tandoor.add(1, "Flour", 6, "lb", "Bread")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.NEEDS_REVIEW
+    assert flour.tandoor["order"]["line"] == "Need 6 lb (Bread)"
+    # Stepper set against the 5 lb bag, then another product is chosen:
+    # the count is worked out again for the 2 lb bag.
+    flour.tandoor["order"]["product_id"] = "0000000000101"
+    await call(hass, "set_quantity", item_id=flour.id, quantity=7)
+    await call(hass, "resolve_item", item_id=flour.id, product_id="0000000000102")
+    assert flour.quantity == 3
+    assert flour.tandoor["order"]["line"] == (
+        "Need 6 lb (Bread) · Kroger: 2 lb = 2 lb → order 3"
+    )
+    assert fake_api.cart_lines == [("0000000000102", 3)]
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == flour.id
+    )
+    assert row["tandoor"]["order"] is None  # in the cart: no longer editable
+
+
+async def test_stepper_overrides_the_computed_count(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    flour_sizes(fake_api)
+    pantry_off(hass, connected)
+    tandoor.add(1, "Flour", 6, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    # Row stepper before any product is chosen: kept for the first pick.
+    await call(hass, "set_quantity", item_id=flour.id, quantity=1)
+    await call(hass, "resolve_item", item_id=flour.id, product_id="0000000000101")
+    assert fake_api.cart_lines == [("0000000000101", 1)]
+    # The Choose sheet's stepper sends a quantity with the pick.
+    tandoor.add(9, "Flour", 6, "lb")  # another food, same products
+    tandoor.foods[9]["name"] = "Flour"
+    await run_import(hass)
+    other = next(i for i in items(connected) if i.tandoor and i.tandoor["food_id"] == 9)
+    await call(
+        hass, "resolve_item", item_id=other.id, product_id="0000000000102", quantity=5
+    )
+    assert fake_api.cart_lines[-1] == ("0000000000102", 5)
+
+
+def broth(fake_api: FakeKrogerApi) -> None:
+    carton = make_product("0000000000501", "Chicken Broth", size="32 oz")
+    fake_api.add(carton)
+    fake_api.search_results["chicken broth"] = [carton]
+
+
+async def test_cant_compare_waits_in_ask_mode_and_stepper_sets_it(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    broth(fake_api)
+    tandoor.add(5, "Chicken broth", 2, "cups")  # cups vs a 32 oz (weight) carton
+    await run_import(hass)
+    item = by_name(connected, "Chicken broth")
+    assert item.status is ItemStatus.CONFIRM_QUANTITY
+    assert (
+        item.tandoor["order"]["line"] == "Can't compare 2 cups with 32 oz — suggest 1"
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).attributes["confirm_quantity"] == 1
+    await call(hass, "set_quantity", item_id=item.id, quantity=2)
+    assert item.status is ItemStatus.CONFIRM_QUANTITY  # still waits
+    await call(hass, "confirm_quantity", item_id=item.id)
+    assert fake_api.cart_lines == [("0000000000501", 2)]
+
+
+async def test_cant_compare_goes_through_in_automatic_mode(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    broth(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "auto"}
+    )
+    tandoor.add(5, "Chicken broth", 2, "cups")
+    await run_import(hass)
+    assert by_name(connected, "Chicken broth").status is ItemStatus.IN_CART
+    assert fake_api.cart_lines == [("0000000000501", 1)]
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: picker with quantities and several products per ingredient
+
+HALF_GALLON = "0000000000601"
+QUART = "0000000000602"
+
+
+def milk(fake_api: FakeKrogerApi) -> None:
+    half = make_product(HALF_GALLON, "Kroger 2% Milk", size="Half Gallon")
+    quart = make_product(QUART, "Kroger 2% Milk Quart", size="1 qt")
+    fake_api.add(half)
+    fake_api.add(quart)
+    fake_api.search_results["milk"] = [half, quart]
+
+
+async def milk_item(hass: HomeAssistant, entry: MockConfigEntry, tandoor, cups: float):  # type: ignore[no-untyped-def]
+    tandoor.add(7, "Milk", cups, "cups", "Soup")
+    await run_import(hass)
+    return next(
+        i
+        for i in items(entry)
+        if i.tandoor
+        and i.tandoor["food_id"] == 7
+        and i.status is ItemStatus.NEEDS_REVIEW
+    )
+
+
+async def test_pick_two_of_one_product_for_a_scanned_item(
+    hass: HomeAssistant, connected: MockConfigEntry, fake_api: FakeKrogerApi
+) -> None:
+    milk(fake_api)
+    result = await call(hass, "add_item", name="milk")
+    assert result["result"] == "needs_review"
+    await call(
+        hass,
+        "choose_products",
+        item_id=result["item_id"],
+        picks=[
+            {"product_id": QUART, "quantity": 2},
+            {"product_id": HALF_GALLON, "quantity": 0},
+        ],
+    )
+    assert fake_api.cart_lines == [(QUART, 2)]
+
+
+async def test_two_sizes_reach_the_cart_grouped_under_the_ingredient(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == item.id
+    )
+    # The picker's running total: need and one package in the need's unit.
+    assert row["tandoor"]["need"]["text"] == "10 cups"
+    assert {c["product_id"]: c["per_package"] for c in row["candidates"]} == {
+        HALF_GALLON: 8.0,
+        QUART: 4.0,
+    }
+    result = await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    assert result["result"] == "chosen" and len(result["lines"]) == 2
+    assert sorted(fake_api.cart_lines) == [(HALF_GALLON, 1), (QUART, 1)]
+    line = next(i for i in items(connected) if i.product_id == QUART)
+    assert line.group == item.id
+    await hass.async_block_till_done()
+    attrs = hass.states.get(RECENT).attributes
+    assert all(
+        r["item_id"] != line.id for r in attrs["items"]
+    )  # nested, not its own row
+    row = next(r for r in attrs["items"] if r["item_id"] == item.id)
+    assert [(ln["name"], ln["size"], ln["quantity"]) for ln in row["lines"]] == [
+        ("Kroger 2% Milk", "Half Gallon", 1),
+        ("Kroger 2% Milk Quart", "1 qt", 1),
+    ]
+    # Each line counts in the cart tally.
+    tally = connected.runtime_data.coordinator.data.cart_tally
+    assert tally[HALF_GALLON] == 1 and tally[QUART] == 1
+
+
+async def test_remembered_combination_is_scaled_to_the_new_need(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 3},
+        ],
+    )
+    await order_placed(connected)  # a new cart
+    again = await milk_item(hass, connected, tandoor, 6)
+    assert again.status is ItemStatus.NEEDS_REVIEW  # the picker opens prefilled
+    assert len(fake_api.cart_lines) == 2  # nothing ordered by itself
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == again.id
+    )
+    usual = row["tandoor"]["usual"]
+    # 6 / 10 of 1 half gallon -> 1; of 3 quarts -> 1.8 -> 2 (rounded up).
+    assert [(p["product_id"], p["quantity"]) for p in usual["picks"]] == [
+        (HALF_GALLON, 1),
+        (QUART, 2),
+    ]
+    assert usual["text"] == (
+        "Your usual: 1 × Kroger 2% Milk (Half Gallon) + 2 × Kroger 2% Milk Quart (1 qt)"
+    )
+
+
+async def test_already_in_cart_is_checked_per_line(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, QUART)  # the quart is already in the cart
+    item = await milk_item(hass, connected, tandoor, 10)
+    result = await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    assert fake_api.cart_lines == [(QUART, 1), (HALF_GALLON, 1)]  # quart not again
+    assert [ln["result"] for ln in result["lines"]] == ["in_cart", "already_in_cart"]
+    scanned = next(i for i in items(connected) if i.product_id == QUART)
+    assert scanned.cart_duplicate["quantity"] == 1
+    assert scanned.cart_duplicate["food_name"] == "Milk"
+
+
+async def test_removing_the_ingredient_removes_its_lines(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    result = await call(hass, "set_quantity", item_id=item.id, quantity=0)
+    assert result["result"] == "removed" and result["removed_lines"] == 1
+    assert "Still in your Kroger cart" in result["warning"]
+    assert result["kroger_cart_remove"] == 2
+    assert not [i for i in items(connected) if i.product_id in (HALF_GALLON, QUART)]

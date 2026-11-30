@@ -86,6 +86,9 @@ def status_line(item: ListItem, push_date: date | None = None) -> str:
                 "May already be in your Kroger cart - check and confirm "
                 "(Settings → Repairs)"
             )
+        case ItemStatus.CONFIRM_QUANTITY:
+            order = (item.tandoor or {}).get("order") or {}
+            text = f"Confirm quantity · {order.get('line') or 'suggest 1'}"
         case ItemStatus.IN_PANTRY | ItemStatus.CHECK_PANTRY | ItemStatus.LINK_PANTRY:
             pantry = (item.tandoor or {}).get("pantry") or {}
             text = (

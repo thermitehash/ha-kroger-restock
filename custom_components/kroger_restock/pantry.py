@@ -206,6 +206,10 @@ def _number(text: str) -> float:
     return total
 
 
+# Sizes Kroger writes in words: "Half Gallon", "Gallon", "Each", "Dozen".
+_WORD_SIZE = re.compile(
+    r"(?:\b(half|quarter)\s+)?\b(gallon|quart|pint|dozen|each)\b", re.I
+)
 _MULTI = re.compile(r"(\d+)\s*(?:pk|ct|count)\s*/\s*(\d+(?:\.\d+)?)\s*([a-z. ]+)", re.I)
 
 
@@ -222,6 +226,14 @@ def parse_size(size: str | None) -> tuple[float, str] | None:
         unit = m.group(2).lower().replace(".", "").replace(" ", "")
         unit = {"floz": "fl oz", "pk": "piece"}.get(unit, unit)
         return _number(m.group(1)), canonical_unit(unit)
+    if m := _WORD_SIZE.search(text):
+        amount = {"half": 0.5, "quarter": 0.25}.get((m.group(1) or "").lower(), 1.0)
+        unit = m.group(2).lower()
+        if unit == "dozen":
+            return 12 * amount, "piece"
+        if unit == "each":
+            return amount, "piece"
+        return amount, canonical_unit(unit)
     return None
 
 
@@ -263,6 +275,8 @@ class Decision:
     stock_unit: str | None = None
     # Needed amount in recipe units, for package sizing from Kroger's size.
     recipe_need: list[tuple[float, str]] = field(default_factory=list)
+    # packages came from Grocy's purchase factor (it wins over Kroger's size).
+    from_factor: bool = False
 
 
 def fmt_amount(amount: float, unit: str) -> str:
@@ -364,6 +378,7 @@ def decide(
         return Decision(
             ORDER,
             packages=packages,
+            from_factor=True,
             text=f"Short {fmt_amount(shortfall, unit)} → {packages} {pkg if packages == 1 else pkg + 's'}",
             needed=needed,
             shortfall=shortfall,
@@ -445,3 +460,273 @@ def normalise_name(name: str) -> str:
             w = w[:-1]  # eggs -> egg
         words.append(w)
     return " ".join(sorted(words))
+
+
+# --- food names -----------------------------------------------------------------
+
+# Preparation words and phrases recipes add to a food name. Removed anywhere.
+_PREP_PHRASES = (
+    "cut into chunks",
+    "cut in chunks",
+    "cut into pieces",
+    "cut in pieces",
+    "cut into cubes",
+    "cut in cubes",
+    "at room temperature",
+    "room temperature",
+    "to taste",
+    "for serving",
+    "for garnish",
+    "or more",
+    "or less",
+)
+_PREP_WORDS = frozenset(
+    {
+        "chopped",
+        "diced",
+        "minced",
+        "sliced",
+        "softened",
+        "melted",
+        "beaten",
+        "grated",
+        "shredded",
+        "peeled",
+        "crushed",
+        "cubed",
+        "halved",
+        "quartered",
+        "rinsed",
+        "drained",
+        "divided",
+        "optional",
+        "fresh",
+        "freshly",
+        "finely",
+        "roughly",
+        "coarsely",
+        "thinly",
+        "packed",
+        "sifted",
+        "toasted",
+        "trimmed",
+    }
+)
+# Only removed when they lead the name ("large eggs"; not "large curd").
+_LEADING_WORDS = frozenset({"large", "small", "medium", "extra", "big"})
+_UNIT_WORDS = frozenset(
+    {
+        *_ALIASES.values(),
+        "clove",
+        "can",
+        "package",
+        "packet",
+        "jar",
+        "bottle",
+        "bag",
+        "box",
+    }
+)
+_LEADING_AMOUNT = re.compile(r"^\s*(?:[\d½¼¾⅓⅔⅛.,/-]+\s*)+")
+
+
+def clean_food_name(name: str) -> str:
+    """Tandoor food name -> the words to search for.
+
+    'Velveeta cheese, cut in chunks' -> 'Velveeta cheese';
+    '2 large eggs, beaten' -> 'eggs'. Returns the original if nothing is left.
+    """
+    original = " ".join((name or "").split())
+    text = original.split(",", 1)[0]
+    text = re.sub(r"\([^)]*\)", " ", text)
+    stripped = _LEADING_AMOUNT.sub("", text)
+    if stripped != text:
+        # "1 1/2 cups flour": an amount is usually followed by its unit.
+        first, _, rest = stripped.partition(" ")
+        if rest and canonical_unit(first) in _UNIT_WORDS:
+            stripped = rest
+    text = stripped
+    lowered = f" {text.lower()} "
+    for phrase in _PREP_PHRASES:
+        lowered = lowered.replace(f" {phrase} ", " ")
+    words = [w for w in text.split() if f" {w.lower()} " in f" {lowered} "]
+    words = [w for w in words if w.lower().strip(".;:") not in _PREP_WORDS]
+    while words and words[0].lower() in _LEADING_WORDS:
+        words = words[1:]
+    words = [w.strip(".;:") for w in words if w.strip(".;:")]
+    return " ".join(words) or original
+
+
+# Scores for matching a food name to a Grocy product (shared words / all words).
+PLAUSIBLE_SCORE = 0.5
+CONFIDENT_SCORE = 2 / 3
+
+
+def pantry_candidates(
+    term: str, products: list[dict[str, Any]]
+) -> list[tuple[float, dict[str, Any]]]:
+    """Grocy products that plausibly are this food, best first.
+
+    Score = shared words / all words (singular, case-insensitive). At least
+    PLAUSIBLE_SCORE to be listed.
+    """
+    wanted = set(normalise_name(term).split())
+    if not wanted:
+        return []
+    found = []
+    for product in products:
+        have = set(normalise_name(str(product.get("name", ""))).split())
+        if not have:
+            continue
+        score = len(wanted & have) / len(wanted | have)
+        if score >= PLAUSIBLE_SCORE:
+            found.append((score, product))
+    found.sort(key=lambda t: (-t[0], str(t[1].get("name", "")).lower()))
+    return found
+
+
+# --- how much to order -----------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OrderLine:
+    """How many packages to order, and the line that explains it."""
+
+    count: int
+    text: str
+    comparable: bool  # False: the size couldn't be compared, 1 is a guess
+
+
+# Food-specific unit facts: a stick of butter or margarine is 4 oz (1/4 lb).
+STICK_OUNCES = 4.0
+_STICK_FOODS = frozenset({"butter", "margarine"})
+_NOT_STICK_FOODS = frozenset(
+    {"peanut", "almond", "cashew", "nut", "apple", "cocoa", "shea", "sunflower"}
+)
+
+
+def food_conversions(food: str) -> list[Conversion]:
+    """Return unit facts for this food ("stick" for butter and margarine)."""
+    words = set(normalise_name(food).split())
+    if words & _STICK_FOODS and not words & _NOT_STICK_FOODS:
+        return [Conversion("stick", "ounce", STICK_OUNCES)]
+    return []
+
+
+def _same_kind(
+    from_unit: str,
+    to_unit: str,
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> float | None:
+    """Return the factor between units: standard same-kind, or a food fact.
+
+    Never volume <-> weight: only standard factors and the food's own unit
+    facts (a butter stick is 4 oz) are used.
+    """
+    if (factor := standard_factor(from_unit, to_unit)) is not None:
+        return factor
+    for conv in food:
+        if not conv.factor:
+            continue
+        for src, dst, f in (
+            (conv.from_unit, conv.to_unit, conv.factor),
+            (conv.to_unit, conv.from_unit, 1 / conv.factor),
+        ):
+            first = standard_factor(from_unit, src)
+            last = standard_factor(dst, to_unit)
+            if first is not None and last is not None:
+                return first * f * last
+    return None
+
+
+def recipe_total(
+    parts: list[tuple[float, str]],
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> tuple[float, str] | None:
+    """All parts in the first part's unit (same kind only), or None."""
+    if not parts:
+        return None
+    unit = parts[0][1]
+    total = 0.0
+    for amount, part_unit in parts:
+        factor = _same_kind(part_unit, unit, food)
+        if factor is None:
+            return None
+        total += amount * factor
+    return total, unit
+
+
+def package_in(
+    kroger_size: str | None,
+    unit: str,
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> float | None:
+    """One Kroger package in the need's unit ('Half Gallon' in cups = 8), or None."""
+    size = parse_size(kroger_size)
+    if size is None or size[0] <= 0:
+        return None
+    factor = _same_kind(size[1], unit, food)
+    return size[0] * factor if factor is not None else None
+
+
+def need_summary(parts: list[tuple[float, str]], recipes: list[str]) -> str:
+    """'Need 6 cups (Broccoli Cheese Soup)'."""
+    total = recipe_total(parts)
+    need = fmt_amount(*total) if total else need_text(parts)
+    where = f" ({', '.join(recipes)})" if recipes else ""
+    return f"Need {need}{where}"
+
+
+def order_line(
+    decision: Decision,
+    kroger_size: str | None,
+    recipes: list[str] = (),  # type: ignore[assignment]
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> OrderLine:
+    """How many Kroger packages to order for one food.
+
+    With a linked pantry product: "Have 2 cups · need 6 cups · short 4 cups
+    → order 1" (Grocy's purchase factor wins when it gave the count).
+    Otherwise: "Need 6 cups (Soup) · Kroger: Half gallon = 8 cups → order 1".
+    Only same-kind units are compared (volume, weight or count); when the
+    size can't be read or the kinds differ: "Can't compare … — suggest 1".
+    """
+    size = parse_size(kroger_size)
+    shown_size = (kroger_size or "").strip() or "the package size"
+    if decision.shortfall is not None and decision.stock_unit and decision.needed:
+        unit = decision.stock_unit
+        have = max(0.0, decision.needed - decision.shortfall)
+        short = fmt_amount(decision.shortfall, unit)
+        prefix = (
+            f"Have {fmt_amount(have, unit)} · need "
+            f"{fmt_amount(decision.needed, unit)} · short {short}"
+        )
+        if decision.from_factor and decision.packages:
+            return OrderLine(
+                decision.packages, f"{prefix} → order {decision.packages}", True
+            )
+        if size is not None and size[0] > 0:
+            factor = _same_kind(size[1], unit, food)
+            if factor is not None:
+                package = size[0] * factor
+                n = max(1, math.ceil(decision.shortfall / package - 1e-9))
+                return OrderLine(n, f"{prefix} → order {n}", True)
+        return OrderLine(
+            1, f"Can't compare {short} with {shown_size} — suggest 1", False
+        )
+    parts = list(decision.recipe_need)
+    summary = need_summary(parts, list(recipes))
+    total = recipe_total(parts, food)
+    if total is not None and size is not None and size[0] > 0 and total[0] > 0:
+        factor = _same_kind(size[1], total[1], food)
+        if factor is not None:
+            package = size[0] * factor
+            n = max(1, math.ceil(total[0] / package - 1e-9))
+            return OrderLine(
+                n,
+                f"{summary} · Kroger: {shown_size} = "
+                f"{fmt_amount(package, total[1])} → order {n}",
+                True,
+            )
+    need = fmt_amount(*total) if total else need_text(parts)
+    return OrderLine(1, f"Can't compare {need} with {shown_size} — suggest 1", False)
