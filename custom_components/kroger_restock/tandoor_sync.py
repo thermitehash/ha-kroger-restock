@@ -57,9 +57,10 @@ from .pantry import (
     PantryState,
     clean_food_name,
     decide,
+    need_summary,
     need_text,
     normalise_name,
-    packages_for_kroger_size,
+    order_line,
     pantry_candidates,
     usable_stock,
 )
@@ -535,13 +536,26 @@ class TandoorSync:
     async def _order(
         self, item: ListItem, decision: Decision, lookup: KrogerLookup
     ) -> str:
+        recipes = list(
+            dict.fromkeys(
+                e["recipe"] for e in item.tandoor["entries"] if e.get("recipe")
+            )
+        )
+        previous = item.tandoor.get("order") or {}
         item.tandoor["order"] = {
             "packages": decision.packages,
+            "from_factor": decision.from_factor,
+            "needed": decision.needed,
             "shortfall": decision.shortfall,
             "stock_unit": decision.stock_unit,
             "recipe_need": decision.recipe_need,
+            "recipes": recipes,
+            # Until a product is matched, only the need is known.
+            "line": need_summary(decision.recipe_need, recipes),
         }
-        item.quantity = max(1, decision.packages or 1)
+        if previous.get("manual"):
+            item.tandoor["order"]["manual"] = previous["manual"]
+        item.quantity = int(previous.get("manual") or max(1, decision.packages or 1))
         return await self._match(item, decision, lookup)
 
     async def _wait(
@@ -671,10 +685,7 @@ class TandoorSync:
             in_cart = coordinator.cart_record_match(food_id=int(food_id), exclude=item)
             if in_cart is not None:
                 # The food is already in this cart: ask instead of adding.
-                quantity = (
-                    decision.packages
-                    or (packages_for_kroger_size(decision, in_cart.size)[0])
-                )
+                quantity = order_line(decision, in_cart.size).count
                 coordinator.park_cart_duplicate(item, in_cart, quantity)
                 coordinator.mark_changed()
                 return "waiting"
@@ -737,6 +748,11 @@ class TandoorSync:
                 coordinator.mark_changed()
                 return "waiting"
             row = coordinator.unordered_row_for(product.product_id, exclude=item)
+            if row is None and coordinator.needs_quantity_confirm(item):
+                # The package size couldn't be compared: confirm "1" first.
+                coordinator.hold_for_quantity(item, product)
+                coordinator.mark_changed()
+                return "waiting"
             if row is not None:
                 await coordinator.merge_into_row(item, row)
                 coordinator.mark_changed()

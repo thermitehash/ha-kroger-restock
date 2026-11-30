@@ -429,6 +429,7 @@ See [Tandoor recipes and your pantry](#tandoor-recipes-and-your-pantry).
 | --- | --- | --- |
 | `kroger_restock.import_tandoor` | — | Import new Tandoor entries now; returns `imported`, `in_pantry`, `ordered`, `waiting` |
 | `kroger_restock.pantry_decision` | `item_id`, `decision` (`order` / `skip` / `have_it`) | Decide for an imported item |
+| `kroger_restock.confirm_quantity` | `item_id`, `quantity` (optional) | Order an item waiting on **How many?** (its package size couldn't be compared), with the suggested or a given count |
 | `kroger_restock.order_not_in_pantry` | — | Order every item waiting for **Link to pantry item** (like **Order anyway** on each); returns `count`, `ordered`, `waiting` |
 | `kroger_restock.already_in_cart_decision` | `item_id`, `decision` (`add_more` / `skip`) | Answer an **Already in cart** row: add the shortfall (1 if unknown), or skip it (Tandoor stays unchecked) |
 | `kroger_restock.link_pantry` | `item_id`, `grocy_product_id` | Link the food to a Grocy product (remembered) and check again |
@@ -1106,7 +1107,21 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
      waits the same way and is checked again on the next import.
    - Every decision shows **Pantry checked HH:MM**, so a wrong stock count
      (for example before Pantry Hub's reader is running) is easy to spot.
-3. **Kroger product**: your remembered pick for that food, else the linked
+3. **How much to order**, shown on every row headed to Kroger:
+   - *No pantry stock linked*: **Need 6 cups (Broccoli Cheese Soup) ·
+     Kroger: Half gallon = 8 cups → order 1**. The count is the need ÷ the
+     matched product's package size, rounded up, whenever both are the same
+     kind (volume, weight, or count including "each" / "ct"). Volume is
+     never converted to weight.
+   - *Pantry linked*: **Have 2 cups · need 6 cups · short 4 cups → order 1**
+     (Grocy's purchase unit wins when it has one).
+   - *Size unreadable or a different kind*: **Can't compare 2 cups with
+     1 lb — suggest 1**. In *Ask when unsure* such rows wait (**How many?**)
+     with **Order N**; computed counts go through as usual.
+   - The row's − / + (and the stepper in **Choose product** and **How
+     many?**) changes the count before it goes to the cart. Picking another
+     product works the count out again.
+4. **Kroger product**: your remembered pick for that food, else the linked
    Grocy product's barcode, else a search at your store. One confident result
    is used; with several, **Choose product** lists them ranked by your own
    history:
@@ -1120,7 +1135,7 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    …**) confirms, and the pick is remembered. An out-of-stock favourite is
    shown greyed and the next one is recommended. With no history, nothing is
    preselected. Nothing goes to the cart without a match.
-4. **Already in the cart?** Before anything goes to the cart, in every
+5. **Already in the cart?** Before anything goes to the cart, in every
    pantry-check mode (automatic too), Kroger Restock looks at its own cart
    record: what *it* added since your last order, from scans or earlier
    imports. If the same Kroger product (UPC / product ID), or the same Tandoor
@@ -1151,8 +1166,8 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
 
    **Limit:** the Kroger cart can't be read. **Items added directly in the
    Kroger app or website can't be seen**, so they may be added again.
-5. Matched items follow the normal list → cart rules.
-6. **Back to Tandoor** (on by default): an entry is checked off when its item
+6. Matched items follow the normal list → cart rules.
+7. **Back to Tandoor** (on by default): an entry is checked off when its item
    is received (order email or marked received), or when you tap **Have it**.
    Adding to the cart alone doesn't. If Tandoor is unreachable, check-offs
    wait and are retried; the Kroger side never waits for Tandoor.

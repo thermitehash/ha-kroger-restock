@@ -4,6 +4,25 @@ Decisions made while building, each with a one-line reason. Newest first.
 
 ## v0.18.2: unlinked foods don't block the import
 
+- **Package count compares same-kind units only** (standard factors:
+  volume, weight, count with "each" / "ct" / "dozen" as pieces); Tandoor's
+  own volume↔weight conversions aren't used for Kroger sizes (the request
+  said never). Kroger's "oz" is weight; "fl oz" is volume, so cups vs a
+  "16 oz" package is "can't compare".
+- **Word sizes are read** ("Half Gallon", "Gallon", "Each", "Dozen").
+- **The need is summed in the first entry's unit**; if entries can't be
+  summed (different kinds), it's "can't compare".
+- **Can't compare waits only in Ask when unsure** (new status
+  `confirm_quantity`, counted in Waiting on a decision and in Fix);
+  automatic mode orders the suggested 1, as the request said computed
+  counts go through.
+- **A stepper count is kept** through re-checks; it's dropped when another
+  product is picked (the count is worked out again), except a count set
+  before any product was chosen, which the first pick keeps. The Choose
+  sheet sends its count with the pick.
+- **The order line is shown until the item is in the cart**; afterwards
+  the cart record and the normal quantity rules apply.
+
 - **"Plausible" = at least half the words shared** (singular, case-insensitive;
   shared / all words), **"confident" = at least two thirds**. A single
   candidate below two thirds still asks: "butter" vs a pantry "peanut butter"

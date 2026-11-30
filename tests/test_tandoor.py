@@ -416,8 +416,16 @@ async def test_no_conversion_and_empty_pantry_orders_one_package(
     tandoor.add(3, "Butter", 2, "sticks")
     await run_import(hass)
     butter = by_name(connected, "Butter")
-    assert butter.status is ItemStatus.IN_CART
+    # Sticks can't be compared with "16 oz": 1 is only a suggestion, so in
+    # "Ask when unsure" it waits for the quantity to be confirmed.
+    assert butter.status is ItemStatus.CONFIRM_QUANTITY
     assert butter.quantity == 1
+    assert butter.tandoor["order"]["line"] == (
+        "Can't compare 2 sticks with 16 oz — suggest 1"
+    )
+    assert fake_api.cart_lines == []
+    await call(hass, "confirm_quantity", item_id=butter.id)
+    assert butter.status is ItemStatus.IN_CART
     assert fake_api.cart_lines == [("0000000000301", 1)]
 
 
@@ -444,8 +452,9 @@ async def test_no_conversion_and_some_stock_waits_then_order_or_skip(
     await hass.async_block_till_done()
     assert hass.states.get(DECISIONS).state == "1"
     result = await call(hass, "pantry_decision", item_id=butter.id, decision="order")
-    assert result["result"] == "ordered"
-    assert fake_api.cart_lines == [("0000000000301", 1)]
+    assert result["status"] == "confirm_quantity"  # sticks vs 16 oz: suggest 1
+    await call(hass, "confirm_quantity", item_id=butter.id, quantity=2)
+    assert fake_api.cart_lines == [("0000000000301", 2)]
 
 
 async def test_skip_removes_and_is_not_reimported(
@@ -1522,7 +1531,7 @@ async def test_empty_grocy_catalog_goes_straight_to_kroger(
     kroger_products(fake_api)
     assert grocy.products == []  # Pantry Hub hasn't filled Grocy yet
     tandoor.add(2, "Eggs", 3)
-    tandoor.add(3, "Butter, softened", 2, "sticks")
+    tandoor.add(3, "Butter, softened", 1, "lb")
     tandoor.add(1, "Flour", 2, "cups")
     counts = await run_import(hass)
     await hass.async_block_till_done()
@@ -1644,3 +1653,171 @@ async def test_linking_a_not_in_pantry_item_later_is_remembered(
     data = connected.runtime_data.coordinator.data.tandoor
     assert data["food_links"] == {"2": 30}
     assert len(fake_api.cart_lines) == 1
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: how much to order
+
+
+@pytest.mark.parametrize(
+    ("need", "size", "count", "text", "comparable"),
+    [
+        (
+            [(6, "cups")],
+            "Half Gallon",
+            1,
+            "Need 6 cups (Broccoli Cheese Soup) · Kroger: Half Gallon = 8 cups → order 1",
+            True,
+        ),
+        (
+            [(3, "lb")],
+            "16 oz",
+            3,
+            "Need 3 lb (Broccoli Cheese Soup) · Kroger: 16 oz = 1 lb → order 3",
+            True,
+        ),
+        (
+            [(2, "")],
+            "12 ct",
+            1,
+            "Need 2 (Broccoli Cheese Soup) · Kroger: 12 ct = 12 → order 1",
+            True,
+        ),
+        ([(2, "cups")], "1 lb", 1, "Can't compare 2 cups with 1 lb — suggest 1", False),
+        (
+            [(2, "cups")],
+            None,
+            1,
+            "Can't compare 2 cups with the package size — suggest 1",
+            False,
+        ),
+    ],
+)
+def test_order_line(
+    need: list, size: str | None, count: int, text: str, comparable: bool
+) -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        order_line,
+    )
+
+    line = order_line(
+        Decision("order", recipe_need=need), size, ["Broccoli Cheese Soup"]
+    )
+    assert (line.count, line.text, line.comparable) == (count, text, comparable)
+
+
+def test_order_line_with_pantry_stock() -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        order_line,
+    )
+
+    decision = Decision("order", needed=6, shortfall=4, stock_unit="cup")
+    line = order_line(decision, "Half Gallon")
+    assert line.text == "Have 2 cups · need 6 cups · short 4 cups → order 1"
+    factor = Decision(
+        "order", packages=2, from_factor=True, needed=3, shortfall=2.5, stock_unit="lb"
+    )
+    assert order_line(factor, "16 oz").count == 2  # Grocy's purchase factor wins
+
+
+def flour_sizes(fake_api: FakeKrogerApi) -> None:
+    five = make_product("0000000000101", "Kroger All Purpose Flour", size="5 lb")
+    two = make_product("0000000000102", "Gold Medal Flour", size="2 lb")
+    fake_api.add(five)
+    fake_api.add(two)
+    fake_api.search_results["flour"] = [five, two]
+
+
+async def test_row_shows_the_order_line_and_product_change_recomputes(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    flour_sizes(fake_api)
+    pantry_off(hass, connected)
+    tandoor.add(1, "Flour", 6, "lb", "Bread")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.NEEDS_REVIEW
+    assert flour.tandoor["order"]["line"] == "Need 6 lb (Bread)"
+    # Stepper set against the 5 lb bag, then another product is chosen:
+    # the count is worked out again for the 2 lb bag.
+    flour.tandoor["order"]["product_id"] = "0000000000101"
+    await call(hass, "set_quantity", item_id=flour.id, quantity=7)
+    await call(hass, "resolve_item", item_id=flour.id, product_id="0000000000102")
+    assert flour.quantity == 3
+    assert flour.tandoor["order"]["line"] == (
+        "Need 6 lb (Bread) · Kroger: 2 lb = 2 lb → order 3"
+    )
+    assert fake_api.cart_lines == [("0000000000102", 3)]
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == flour.id
+    )
+    assert row["tandoor"]["order"] is None  # in the cart: no longer editable
+
+
+async def test_stepper_overrides_the_computed_count(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    flour_sizes(fake_api)
+    pantry_off(hass, connected)
+    tandoor.add(1, "Flour", 6, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    # Row stepper before any product is chosen: kept for the first pick.
+    await call(hass, "set_quantity", item_id=flour.id, quantity=1)
+    await call(hass, "resolve_item", item_id=flour.id, product_id="0000000000101")
+    assert fake_api.cart_lines == [("0000000000101", 1)]
+    # The Choose sheet's stepper sends a quantity with the pick.
+    tandoor.add(9, "Flour", 6, "lb")  # another food, same products
+    tandoor.foods[9]["name"] = "Flour"
+    await run_import(hass)
+    other = next(i for i in items(connected) if i.tandoor and i.tandoor["food_id"] == 9)
+    await call(
+        hass, "resolve_item", item_id=other.id, product_id="0000000000102", quantity=5
+    )
+    assert fake_api.cart_lines[-1] == ("0000000000102", 5)
+
+
+async def test_cant_compare_waits_in_ask_mode_and_stepper_sets_it(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    tandoor.add(3, "Butter", 2, "sticks")  # Grocy empty: not in pantry
+    await run_import(hass)
+    butter = by_name(connected, "Butter")
+    assert butter.status is ItemStatus.CONFIRM_QUANTITY
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).attributes["confirm_quantity"] == 1
+    await call(hass, "set_quantity", item_id=butter.id, quantity=2)
+    assert butter.status is ItemStatus.CONFIRM_QUANTITY  # still waits
+    await call(hass, "confirm_quantity", item_id=butter.id)
+    assert fake_api.cart_lines == [("0000000000301", 2)]
+
+
+async def test_cant_compare_goes_through_in_automatic_mode(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "auto"}
+    )
+    tandoor.add(3, "Butter", 2, "sticks")
+    await run_import(hass)
+    assert by_name(connected, "Butter").status is ItemStatus.IN_CART
+    assert fake_api.cart_lines == [("0000000000301", 1)]

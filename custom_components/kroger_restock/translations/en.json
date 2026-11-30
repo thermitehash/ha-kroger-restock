@@ -199,7 +199,7 @@
           "pantry_check": "Pantry check"
         },
         "data_description": {
-          "pantry_check": "Ask when unsure: computed shortfalls, and foods with no pantry item yet, are ordered; only foods with several possible pantry products, or amounts that can't be compared, wait for you. Order automatically: also uses a recommended product without asking when you've bought it at least 3 times and it's in stock."
+          "pantry_check": "Ask when unsure: computed shortfalls, and foods with no pantry item yet, are ordered; only foods with several possible pantry products, amounts that can't be compared, or a Kroger package size that can't be compared (\"suggest 1\") wait for you. Order automatically: also uses a recommended product without asking when you've bought it at least 3 times and it's in stock."
         }
       }
     },
@@ -405,6 +405,9 @@
     "invalid_decision": {
       "message": "Unknown decision."
     },
+    "not_confirm_quantity": {
+      "message": "That item isn't waiting for its quantity to be confirmed (it's {status})."
+    },
     "not_already_in_cart": {
       "message": "That item isn't waiting on an \"already in cart\" decision."
     },
@@ -535,6 +538,10 @@
         "product_id": {
           "name": "Product ID",
           "description": "The 13-digit Kroger product ID, or the product's UPC."
+        },
+        "quantity": {
+          "name": "Quantity",
+          "description": "For an imported Tandoor item: how many packages to order with this product (leave empty to work it out from the package size)."
         },
         "config_entry_id": {
           "name": "Config entry",
@@ -747,6 +754,24 @@
         "decision": {
           "name": "Decision",
           "description": "order, skip or have_it."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Kroger Restock entry to use. Only needed if you have more than one."
+        }
+      }
+    },
+    "confirm_quantity": {
+      "name": "Confirm quantity",
+      "description": "Orders an imported item whose package size couldn't be compared with what the recipes need (the count of 1 was only a suggestion), optionally with another quantity.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "The list item waiting for its quantity to be confirmed."
+        },
+        "quantity": {
+          "name": "Quantity",
+          "description": "How many packages to order (leave empty to keep the suggestion)."
         },
         "config_entry_id": {
           "name": "Config entry",

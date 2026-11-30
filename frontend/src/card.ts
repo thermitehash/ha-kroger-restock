@@ -61,12 +61,20 @@ export interface RecentItem {
     pantry_link?: string | null;
     /** While waiting on a pantry decision: the Kroger product it would use. */
     kroger?: { product_id: string; name: string; reason?: string } | null;
+    /** How much to order and why, until it's in the cart. */
+    order?: string | null;
+    /** False: the package size couldn't be compared; 1 is a suggestion. */
+    order_comparable?: boolean;
   } | null;
   /** Kroger Restock already put this in the cart; a Tandoor need waits. */
   already_in_cart?: AlreadyInCart | null;
 }
 
-const PANTRY_MODES: Record<string, PantryMode> = { link_pantry: "link", check_pantry: "check" };
+const PANTRY_MODES: Record<string, PantryMode> = {
+  link_pantry: "link",
+  check_pantry: "check",
+  confirm_quantity: "quantity",
+};
 
 /** Where the card's own files (the .wasm reader) are served from. */
 function assetBase(): { base: string; version: string } {
@@ -422,6 +430,21 @@ export class KrogerRestockCard extends LitElement {
     });
   }
 
+  /** "Order N" on a row whose package size couldn't be compared. */
+  async confirmQuantity(item: RecentItem): Promise<void> {
+    await this.enqueue(async () => {
+      this._busy = true;
+      try {
+        const response = await this.callService("confirm_quantity", { item_id: item.item_id, quantity: item.quantity });
+        this.show(resultLine(response));
+      } catch (err) {
+        this.showError(err);
+      } finally {
+        this._busy = false;
+      }
+    });
+  }
+
   /** "Order all not-in-pantry items": first tap asks, second tap orders. */
   async orderAllNotInPantry(): Promise<void> {
     if (!this._confirmBulk) {
@@ -653,6 +676,16 @@ export class KrogerRestockCard extends LitElement {
               <span class="pantry-text">${t.pantry}</span>${canLink
                 ? html`<button class="link" @click=${() => this.openPantry(item, undefined, "link")}>Link</button>`
                 : nothing}
+            </div>`
+          : nothing}
+        ${t?.order
+          ? html`<div class="order-line ${t.order_comparable === false ? "guess" : ""}">${t.order}</div>`
+          : nothing}
+        ${actions && item.status === "confirm_quantity"
+          ? html`<div class="inline-actions">
+              <button class="text" @click=${() => this.confirmQuantity(item)} ?disabled=${this._busy}>
+                Order ${item.quantity}
+              </button>
             </div>`
           : nothing}
         ${t?.kroger && waitingOnPantry
@@ -894,6 +927,14 @@ export class KrogerRestockCard extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .order-line {
+      margin-top: 2px;
+      font-size: 13px;
+      color: var(--primary-text-color);
+    }
+    .order-line.guess {
+      color: var(--warning-color, #ffa600);
     }
     .pantry-line,
     .recommended {

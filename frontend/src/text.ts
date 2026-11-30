@@ -47,6 +47,8 @@ export function resultLine(r: ScanResponse): ResultLine {
     case "duplicate":
       if (r.debounced) return { text: "Already scanned", tone: "info" };
       return { text: `↺ Already on list (qty ${r.quantity}): ${name}`, tone: "info" };
+    case "confirm_quantity":
+      return { text: `How many? ${name}: ${r.message || "suggest 1"}`, tone: "warning" };
     case "already_in_cart":
       return { text: `↺ ${r.message || "Already in cart"}: ${name} (Add more or Skip)`, tone: "warning" };
     case "ignored":

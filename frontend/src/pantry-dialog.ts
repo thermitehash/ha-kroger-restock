@@ -19,7 +19,9 @@ export interface PantryItem {
     checked?: string | null;
     food?: string | null;
     search?: string | null;
+    order?: string | null;
   } | null;
+  quantity?: number;
   already_in_cart?: AlreadyInCart | null;
 }
 
@@ -37,7 +39,7 @@ export interface PantryProduct {
   stock_unit?: string;
 }
 
-export type PantryMode = "link" | "check" | "cart";
+export type PantryMode = "link" | "check" | "cart" | "quantity";
 
 export function decisionLine(response: ScanResponse & Record<string, any>, name: string): { text: string; tone: "success" | "info" | "warning" | "error" } {
   if (response.result === undefined && response.count !== undefined) return bulkLine(response);
@@ -53,6 +55,8 @@ export function decisionLine(response: ScanResponse & Record<string, any>, name:
       return { text: `Linked to pantry: ${name}`, tone: "success" };
     case "have_it":
       return { text: `Have it: ${name}`, tone: "success" };
+    case "in_cart":
+      return { text: `Ordering: ${name}${response.quantity && response.quantity > 1 ? ` ×${response.quantity}` : ""}`, tone: "success" };
     case "ordered":
       return { text: `Ordering: ${name}`, tone: "success" };
     case "in_pantry":
@@ -84,6 +88,7 @@ export class RestockPantryDialog extends LitElement {
     error: { state: true },
     searched: { state: true },
     confirmBulk: { state: true },
+    qty: { state: true },
   };
 
   item!: PantryItem;
@@ -91,6 +96,7 @@ export class RestockPantryDialog extends LitElement {
   /** How many items wait for a pantry link (offers "Order all" when > 1). */
   bulkCount = 0;
   confirmBulk = false;
+  qty = 1;
   callService!: CallService;
   progress?: { index: number; total: number };
   onDone?: (response: ScanResponse & Record<string, any>) => void;
@@ -110,6 +116,7 @@ export class RestockPantryDialog extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this.query = this.item.tandoor?.search || this.item.tandoor?.food || this.item.name;
+    this.qty = Math.max(1, this.item.quantity ?? 1);
     document.addEventListener("keydown", this.keyHandler);
   }
 
@@ -195,8 +202,19 @@ export class RestockPantryDialog extends LitElement {
 
   render() {
     const cart = this.mode === "cart" ? this.item.already_in_cart : undefined;
-    const t = cart ? { food: cart.food, note: cart.note, pantry: cart.text, checked: null } : (this.item.tandoor ?? {});
-    const title = this.mode === "link" ? "Link to pantry item" : this.mode === "cart" ? "Already in cart" : "Check pantry";
+    const t = cart
+      ? { food: cart.food, note: cart.note, pantry: cart.text, checked: null }
+      : this.mode === "quantity"
+        ? { ...(this.item.tandoor ?? {}), pantry: this.item.tandoor?.order, checked: null }
+        : (this.item.tandoor ?? {});
+    const title =
+      this.mode === "link"
+        ? "Link to pantry item"
+        : this.mode === "cart"
+          ? "Already in cart"
+          : this.mode === "quantity"
+            ? "How many?"
+            : "Check pantry";
     const progress =
       this.progress && this.progress.total > 1
         ? html`<span class="progress">${this.progress.index} of ${this.progress.total}</span>`
@@ -217,7 +235,13 @@ export class RestockPantryDialog extends LitElement {
             </div>`
           : nothing}
         ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
-        ${this.mode === "link" ? this.renderLink() : this.mode === "cart" ? this.renderCart() : this.renderCheck()}
+        ${this.mode === "link"
+          ? this.renderLink()
+          : this.mode === "cart"
+            ? this.renderCart()
+            : this.mode === "quantity"
+              ? this.renderQuantity()
+              : this.renderCheck()}
         <footer>
           <button class="skip-item" @click=${() => this.decide("skip")} ?disabled=${this.busy}>
             ${this.mode === "cart" ? "Skip" : "Skip item"}
@@ -238,6 +262,20 @@ export class RestockPantryDialog extends LitElement {
       <button class="primary" @click=${() => this.decide("order")} ?disabled=${this.busy}>Order</button>
       <button class="secondary" @click=${() => this.decide("have_it")} ?disabled=${this.busy}>Have it</button>
     </div>`;
+  }
+
+  private renderQuantity() {
+    return html`<div class="choices qty">
+      <button class="step" @click=${() => (this.qty = Math.max(1, this.qty - 1))} ?disabled=${this.qty <= 1 || this.busy} aria-label="One less">−</button>
+      <span class="qty-value">${this.qty}</span>
+      <button class="step" @click=${() => (this.qty = Math.min(99, this.qty + 1))} ?disabled=${this.qty >= 99 || this.busy} aria-label="One more">+</button>
+      <button class="primary" @click=${this.confirm} ?disabled=${this.busy}>Order ${this.qty}</button>
+    </div>`;
+  }
+
+  /** Order with the quantity shown (confirm_quantity). */
+  async confirm(): Promise<void> {
+    await this.run("confirm_quantity", { item_id: this.item.item_id, quantity: this.qty });
   }
 
   private renderCart() {
@@ -390,6 +428,21 @@ export class RestockPantryDialog extends LitElement {
       border-radius: 8px;
       border-left: 4px solid var(--error-color, #db4437);
       background: var(--secondary-background-color, #f5f5f5);
+    }
+    .choices.qty {
+      align-items: center;
+    }
+    .choices.qty .step {
+      flex: 0 0 44px;
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      background: transparent;
+      font-size: 20px;
+    }
+    .qty-value {
+      min-width: 28px;
+      text-align: center;
+      font-size: 18px;
+      font-weight: 500;
     }
     .choices {
       display: flex;

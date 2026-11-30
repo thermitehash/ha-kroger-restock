@@ -344,3 +344,66 @@ describe("v0.18.2 pantry outcomes", () => {
     await vi.waitFor(() => expect(sent.some((m) => m.service === "order_not_in_pantry")).toBe(true));
   });
 });
+
+describe("v0.18.2 how much to order", () => {
+  const line = "Need 6 cups (Broccoli Cheese Soup) · Kroger: Half Gallon = 8 cups → order 1";
+
+  it("rows headed to Kroger show the order line; guesses are marked", async () => {
+    const card = await mount(
+      makeHass([
+        row({ item_id: "a", status: "needs_review", tandoor: { order: line, order_comparable: true } }),
+        row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 sticks with 16 oz — suggest 1", order_comparable: false } }),
+      ]).hass,
+    );
+    const lines = $$(card, ".order-line");
+    expect(lines[0].textContent).toBe(line);
+    expect(lines[0].classList.contains("guess")).toBe(false);
+    expect(lines[1].classList.contains("guess")).toBe(true);
+  });
+
+  it("a confirm-quantity row orders with Order N", async () => {
+    const { hass, sent } = makeHass(
+      [row({ item_id: "b", status: "confirm_quantity", quantity: 2, tandoor: { order: "Can't compare — suggest 1", order_comparable: false } })],
+      { confirm_quantity: { result: "in_cart", name: "Salted Butter", pushed: true } },
+    );
+    const card = await mount(hass);
+    button(card, "Order 2")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ service: "confirm_quantity", service_data: { item_id: "b", quantity: 2 } });
+  });
+
+  it("the Fix walk-through asks How many? with a stepper", async () => {
+    const r = row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 sticks with 16 oz — suggest 1", order_comparable: false } });
+    const { hass, sent } = makeHass([r], { confirm_quantity: { result: "in_cart" } }, { needs_fix: [r] });
+    const card = await mount(hass);
+    ($(card, "button.fixall") as HTMLButtonElement).click();
+    const dialog = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    expect(dialog.mode).toBe("quantity");
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector(".pantry")?.textContent).toContain("suggest 1");
+    (dialog.shadowRoot!.querySelector('button[aria-label="One more"]') as HTMLElement).click();
+    await dialog.updateComplete;
+    button(dialog, "Order 2")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].service_data).toEqual({ item_id: "b", quantity: 2, config_entry_id: "entry1" });
+  });
+
+  it("the Choose sheet's stepper sends the quantity with the pick", async () => {
+    const candidates = [{ product_id: "102", name: "Gold Medal Flour", in_stock: true, price: 3.49, aisle: "Aisle 9", image_url: null }];
+    const { hass, sent } = makeHass([row({ status: "needs_review", candidates, tandoor: { order: "Need 6 lb (Bread)" } })], {
+      resolve_item: { result: "in_cart", name: "Gold Medal Flour", pushed: true },
+    });
+    const card = await mount(hass);
+    button(card, "Choose")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector(".qty-line")?.textContent).toBe("Need 6 lb (Bread)");
+    (dialog.shadowRoot!.querySelector('button[aria-label="One more"]') as HTMLElement).click();
+    (dialog.shadowRoot!.querySelector('button[aria-label="One more"]') as HTMLElement).click();
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector(".qty-value")?.textContent).toBe("3");
+    await dialog.pick(candidates[0] as any);
+    const resolve = sent.find((m) => m.service === "resolve_item");
+    expect(resolve.service_data).toMatchObject({ product_id: "102", quantity: 3 });
+  });
+});

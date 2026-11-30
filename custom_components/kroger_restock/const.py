@@ -102,6 +102,8 @@ DECISION_ORDER: Final = "order"
 DECISION_SKIP: Final = "skip"
 DECISION_HAVE_IT: Final = "have_it"
 PANTRY_DECISIONS: Final = (DECISION_ORDER, DECISION_SKIP, DECISION_HAVE_IT)
+# Confirm the quantity of an item whose package size couldn't be compared.
+SERVICE_CONFIRM_QUANTITY: Final = "confirm_quantity"
 # Order every Tandoor item still waiting for a pantry link.
 SERVICE_ORDER_UNLINKED: Final = "order_not_in_pantry"
 # A Tandoor item that's already in the cart: Add more / Skip.
@@ -176,6 +178,9 @@ class ItemStatus(StrEnum):
     CHECK_PANTRY = "check_pantry"
     # Imported from Tandoor; no Grocy product linked yet.
     LINK_PANTRY = "link_pantry"
+    # Matched, but the package size couldn't be compared with the need
+    # ("suggest 1"): waits for the quantity to be confirmed (Ask when unsure).
+    CONFIRM_QUANTITY = "confirm_quantity"
 
 
 ACTIVE_STATUSES: Final = frozenset(
@@ -190,12 +195,18 @@ ACTIVE_STATUSES: Final = frozenset(
         ItemStatus.IN_PANTRY,
         ItemStatus.CHECK_PANTRY,
         ItemStatus.LINK_PANTRY,
+        ItemStatus.CONFIRM_QUANTITY,
     }
 )
 
 # Items waiting for the user to decide something.
 DECISION_STATUSES: Final = frozenset(
-    {ItemStatus.NEEDS_REVIEW, ItemStatus.CHECK_PANTRY, ItemStatus.LINK_PANTRY}
+    {
+        ItemStatus.NEEDS_REVIEW,
+        ItemStatus.CHECK_PANTRY,
+        ItemStatus.LINK_PANTRY,
+        ItemStatus.CONFIRM_QUANTITY,
+    }
 )
 
 # Kroger Restock sent (or may have sent) these to the Kroger cart.

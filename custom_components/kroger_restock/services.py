@@ -46,6 +46,7 @@ from .const import (
     SERVICE_CART_CHECK,
     SERVICE_CHECK_CART_ITEM,
     SERVICE_CHECK_STOCK,
+    SERVICE_CONFIRM_QUANTITY,
     SERVICE_FORGET_HISTORY,
     SERVICE_IMPORT_TANDOOR,
     SERVICE_LINK_PANTRY,
@@ -112,6 +113,14 @@ RESOLVE_SCHEMA = vol.Schema(
         **_ALREADY,
         vol.Required(ATTR_ITEM_ID): cv.string,
         vol.Required(ATTR_PRODUCT_ID): vol.All(vol.Coerce(str), cv.string),
+        vol.Optional(ATTR_QUANTITY): vol.All(vol.Coerce(int), vol.Range(min=1, max=99)),
+    }
+)
+CONFIRM_QUANTITY_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Optional(ATTR_QUANTITY): vol.All(vol.Coerce(int), vol.Range(min=1, max=99)),
     }
 )
 SYNC_SCHEMA = vol.Schema(_ENTRY)
@@ -261,11 +270,19 @@ async def _add_item(call: ServiceCall) -> ServiceResponse:
     return _maybe(call, response)
 
 
+async def _confirm_quantity(call: ServiceCall) -> ServiceResponse:
+    response = await _coordinator(call).async_confirm_quantity(
+        call.data[ATTR_ITEM_ID], call.data.get(ATTR_QUANTITY)
+    )
+    return _maybe(call, response)
+
+
 async def _resolve_item(call: ServiceCall) -> ServiceResponse:
     response = await _coordinator(call).async_resolve(
         call.data[ATTR_ITEM_ID],
         call.data[ATTR_PRODUCT_ID],
         already_in_cart=call.data[ATTR_ALREADY_IN_CART],
+        quantity=call.data.get(ATTR_QUANTITY),
     )
     return _maybe(call, response)
 
@@ -400,6 +417,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_PANTRY_DECISION, _pantry_decision, PANTRY_DECISION_SCHEMA),
         (SERVICE_ALREADY_IN_CART, _already_in_cart, ALREADY_IN_CART_SCHEMA),
         (SERVICE_ORDER_UNLINKED, _order_unlinked, SYNC_SCHEMA),
+        (SERVICE_CONFIRM_QUANTITY, _confirm_quantity, CONFIRM_QUANTITY_SCHEMA),
         (SERVICE_FORGET_HISTORY, _forget_history, SYNC_SCHEMA),
         (SERVICE_MARK_CART_RECEIVED, _mark_cart_received, MARK_RECEIVED_SCHEMA),
     ):

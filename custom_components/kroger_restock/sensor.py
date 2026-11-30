@@ -255,6 +255,7 @@ FIX_STATUSES = (
     ItemStatus.UNMATCHED,
     ItemStatus.CHECK_PANTRY,
     ItemStatus.LINK_PANTRY,
+    ItemStatus.CONFIRM_QUANTITY,
 )
 
 
@@ -299,6 +300,7 @@ def _tandoor_row(item: ListItem) -> dict[str, object] | None:
     if not item.tandoor:
         return None
     pantry = item.tandoor.get("pantry") or {}
+    order = item.tandoor.get("order") or {}
     return {
         "note": item.tandoor.get("note"),
         "pantry": pantry.get("text"),
@@ -312,6 +314,10 @@ def _tandoor_row(item: ListItem) -> dict[str, object] | None:
         # For a row waiting on a pantry decision: the Kroger product it would
         # use (or the recommended one), {product_id, name, reason}.
         "kroger": item.tandoor.get("kroger"),
+        # How much to order and why ("Need 6 cups (Soup) · Kroger: Half
+        # gallon = 8 cups → order 1"); comparable False: 1 is a suggestion.
+        "order": order.get("line") if item.pushed_quantity == 0 else None,
+        "order_comparable": order.get("comparable", True),
     }
 
 
@@ -394,6 +400,9 @@ class KrogerDecisionSensor(KrogerRestockEntity, SensorEntity):
                 1 for i in items if i.status == ItemStatus.CHECK_PANTRY
             ),
             "in_pantry": sum(1 for i in items if i.status == ItemStatus.IN_PANTRY),
+            "confirm_quantity": sum(
+                1 for i in items if i.status == ItemStatus.CONFIRM_QUANTITY
+            ),
             "already_in_cart": sum(1 for i in items if i.cart_duplicate),
         }
         if self.coordinator.tandoor:

@@ -27,6 +27,8 @@ export interface FixItem {
   status: string;
   quantity: number;
   candidates?: Candidate[];
+  /** Imported from Tandoor: how much to order ("Need 6 cups … → order 1"). */
+  tandoor?: { order?: string | null } | null;
 }
 
 export type CallService = (service: string, data: Record<string, unknown>) => Promise<ScanResponse & Record<string, any>>;
@@ -53,6 +55,7 @@ export class RestockFixDialog extends LitElement {
     searched: { state: true },
     confirmRemove: { state: true },
     brokenImages: { state: true },
+    qty: { state: true },
   };
 
   item!: FixItem;
@@ -65,6 +68,9 @@ export class RestockFixDialog extends LitElement {
   onClose?: () => void;
 
   results: Candidate[] = [];
+  /** Quantity stepper (Tandoor items); sent with the pick only if changed. */
+  qty = 1;
+  qtyChanged = false;
   query = "";
   busy = false;
   error = "";
@@ -84,6 +90,7 @@ export class RestockFixDialog extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.qty = Math.max(1, this.item.quantity || 1);
     this.results = (this.item.candidates ?? []).slice(0, MAX_MATCHES);
     // A barcode that wasn't found is named after the code: not a useful search.
     this.query = this.item.status === "unmatched" && /^\d+$/.test(this.item.name) ? "" : this.item.name;
@@ -156,10 +163,9 @@ export class RestockFixDialog extends LitElement {
     this.busy = true;
     this.error = "";
     try {
-      const response = await this.callService("resolve_item", {
-        item_id: this.item.item_id,
-        product_id: match.product_id,
-      });
+      const data: Record<string, unknown> = { item_id: this.item.item_id, product_id: match.product_id };
+      if (this.qtyChanged) data.quantity = this.qty;
+      const response = await this.callService("resolve_item", data);
       this.finish();
       this.onDone?.(response, "resolve");
     } catch (err) {
@@ -188,6 +194,22 @@ export class RestockFixDialog extends LitElement {
     }
   }
 
+  private step(delta: number): void {
+    this.qty = Math.min(99, Math.max(1, this.qty + delta));
+    this.qtyChanged = true;
+  }
+
+  private renderQuantity() {
+    const line = this.item.tandoor?.order;
+    return html`<div class="qty">
+      <span class="qty-label">Order</span>
+      <button class="step" @click=${() => this.step(-1)} ?disabled=${this.qty <= 1} aria-label="One less">−</button>
+      <span class="qty-value">${this.qty}</span>
+      <button class="step" @click=${() => this.step(1)} ?disabled=${this.qty >= 99} aria-label="One more">+</button>
+      ${line ? html`<span class="qty-line">${line}</span>` : nothing}
+    </div>`;
+  }
+
   render() {
     const item = this.item;
     return html`
@@ -201,8 +223,9 @@ export class RestockFixDialog extends LitElement {
                 : nothing}
             </h2>
             <div class="for">
-              for “${item.name}”${item.quantity > 1 ? html` ×${item.quantity}` : nothing}
+              for “${item.name}”${item.quantity > 1 && !item.tandoor ? html` ×${item.quantity}` : nothing}
             </div>
+            ${item.tandoor ? this.renderQuantity() : nothing}
           </div>
           <button class="close" @click=${this.close} aria-label="Close">✕</button>
         </header>
@@ -288,6 +311,33 @@ export class RestockFixDialog extends LitElement {
   }
 
   static styles = css`
+    .qty {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 14px;
+    }
+    .qty .step {
+      width: 32px;
+      height: 32px;
+      border-radius: 16px;
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      background: transparent;
+      font-size: 18px;
+      line-height: 1;
+    }
+    .qty-value {
+      min-width: 20px;
+      text-align: center;
+      font-weight: 500;
+    }
+    .qty-line {
+      flex-basis: 100%;
+      color: var(--secondary-text-color, #727272);
+      font-size: 13px;
+    }
     :host {
       position: fixed;
       inset: 0;

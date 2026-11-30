@@ -77,6 +77,7 @@ from .const import (
     LOOKUP_CACHE_DAYS,
     MAX_REVIEW_CANDIDATES,
     MISS_CACHE_SECONDS,
+    PANTRY_ASK,
     PRODUCT_CACHE_SECONDS,
     RECEIVED_LOG_DAYS,
     SCAN_NOTIFICATION_TAG,
@@ -86,7 +87,7 @@ from .const import (
 )
 from .links import PRODUCT_ID, product_id_from_text
 from .matching import match_item
-from .pantry import Decision, packages_for_kroger_size
+from .pantry import Decision, order_line
 from .schedule import check_spacing, in_order_window, next_window_start, waited_too_long
 from .store import (
     MAX_LOOKUP_CACHE,
@@ -534,20 +535,82 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         return counts
 
     def size_tandoor_item(self, item: ListItem, product: Product) -> None:
-        """Size a Tandoor item from the Kroger package size, when Grocy gave none."""
+        """Work out how many packages of this product a Tandoor item needs.
+
+        Grocy's purchase factor wins when it gave the count; otherwise the
+        Kroger package size, same-kind units only. A quantity the user set
+        (stepper) is kept; picking another product clears it first.
+        """
         order = (item.tandoor or {}).get("order")
-        if not order or order.get("packages"):
+        if not order:
             return
         decision = Decision(
             "order",
-            packages=0,
+            packages=int(order.get("packages") or 0),
+            from_factor=bool(order.get("from_factor")),
+            needed=order.get("needed"),
             shortfall=order.get("shortfall"),
             stock_unit=order.get("stock_unit"),
             recipe_need=[tuple(p) for p in order.get("recipe_need") or []],
         )
-        count, how = packages_for_kroger_size(decision, product.size)
-        item.quantity = count
-        order["sized"] = how
+        line = order_line(decision, product.size, order.get("recipes") or [])
+        order.update(
+            {
+                "line": line.text,
+                "comparable": line.comparable,
+                "computed": line.count,
+                "product_id": product.product_id,
+            }
+        )
+        manual = order.get("manual")
+        item.quantity = int(manual) if manual else line.count
+
+    def needs_quantity_confirm(self, item: ListItem) -> bool:
+        """Return True if the package count is a guess that should be confirmed.
+
+        Only in "Ask when unsure" mode, and only until a quantity is set or
+        confirmed.
+        """
+        order = (item.tandoor or {}).get("order") or {}
+        if not order or order.get("comparable", True):
+            return False
+        if order.get("manual") or order.get("confirmed"):
+            return False
+        return bool(self.tandoor) and self.tandoor.pantry_mode == PANTRY_ASK
+
+    def hold_for_quantity(self, item: ListItem, product: Product) -> None:
+        """Apply the product but wait for the quantity (lock held)."""
+        self._apply_product(item, product)
+        item.status = ItemStatus.CONFIRM_QUANTITY
+
+    async def async_confirm_quantity(
+        self, item_id: str, quantity: int | None = None
+    ) -> dict[str, Any]:
+        """Order a CONFIRM_QUANTITY item, optionally with another quantity."""
+        async with self._lock:
+            item = self.get_item(item_id)
+            if item.status != ItemStatus.CONFIRM_QUANTITY:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_confirm_quantity",
+                    translation_placeholders={"status": str(item.status)},
+                )
+            order = (item.tandoor or {}).setdefault("order", {})
+            if quantity:
+                item.quantity = quantity
+                order["manual"] = quantity
+            order["confirmed"] = True
+            product = (
+                await self._get_product(item.product_id) if item.product_id else None
+            )
+            if product is None:
+                item.status = ItemStatus.UNMATCHED
+                outcome = ProcessOutcome(ScanResult.UNMATCHED, item)
+            else:
+                outcome = await self._settle(item, product)
+            self._remember(outcome, ItemSource.TANDOOR)
+            self._changed()
+        return self._response(outcome)
 
     # ------------------------------------------------------------------
     # The cart record: what Kroger Restock put in the cart since the last order
@@ -1705,7 +1768,11 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         return ProcessOutcome(ScanResult.NEEDS_REVIEW, item)
 
     async def async_resolve(
-        self, item_id: str, product_id: str, already_in_cart: bool = False
+        self,
+        item_id: str,
+        product_id: str,
+        already_in_cart: bool = False,
+        quantity: int | None = None,
     ) -> dict[str, Any]:
         """Attach a product to an unmatched or needs-review item."""
         async with self._lock:
@@ -1746,7 +1813,21 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 # Remember the pick for this Tandoor food.
                 matches = self.data.tandoor.setdefault("food_matches", {})
                 matches[str(item.tandoor["food_id"])] = product.product_id
+                order = item.tandoor.get("order")
+                if order is not None:
+                    # Another product: work the count out again, unless the
+                    # Choose sheet's stepper set one (or the row's stepper
+                    # set one before any product was chosen).
+                    if order.get("manual_for") not in (None, product.product_id):
+                        order.pop("manual", None)
+                    if order.get("product_id") != product.product_id:
+                        order.pop("confirmed", None)
+                    if quantity:
+                        order["manual"] = quantity
+                        order["manual_for"] = product.product_id
                 self.size_tandoor_item(item, product)
+            if quantity and not (item.tandoor and item.tandoor.get("order")):
+                item.quantity = quantity
             record = already_in_cart or item.already_in_cart
             if item.tandoor and not record:
                 duplicate = self.cart_record_match(
@@ -1774,6 +1855,14 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 outcome = await self._recording(
                     record, self._bump_duplicate(existing, item.quantity)
                 )
+            elif item.tandoor and not record and self.needs_quantity_confirm(item):
+                self.hold_for_quantity(item, product)
+                self._changed()
+                return {
+                    **self._response(ProcessOutcome(ScanResult.NEEDS_REVIEW, item)),
+                    "result": "confirm_quantity",
+                    "message": item.tandoor["order"].get("line"),
+                }
             else:
                 self._apply_product(item, product)
                 outcome = await self._recording(record, self._settle(item, product))
@@ -1921,6 +2010,12 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 translation_key="quantity_check_cart_first",
                 translation_placeholders={"name": item.name},
             )
+        order = (item.tandoor or {}).get("order")
+        if order is not None and item.pushed_quantity == 0 and quantity > 0:
+            # Set before it went to the cart: overrides the computed count
+            # (for this product; picking another one works it out again).
+            order["manual"] = quantity
+            order["manual_for"] = order.get("product_id")
         previous = item.quantity
         in_cart = item.pushed_quantity if item.status == ItemStatus.IN_CART else 0
         to_remove = max(0, in_cart - quantity)
