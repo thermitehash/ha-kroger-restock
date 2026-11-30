@@ -102,6 +102,10 @@ DECISION_ORDER: Final = "order"
 DECISION_SKIP: Final = "skip"
 DECISION_HAVE_IT: Final = "have_it"
 PANTRY_DECISIONS: Final = (DECISION_ORDER, DECISION_SKIP, DECISION_HAVE_IT)
+# A Tandoor item that's already in the cart: Add more / Skip.
+SERVICE_ALREADY_IN_CART: Final = "already_in_cart_decision"
+DECISION_ADD_MORE: Final = "add_more"
+ALREADY_IN_CART_DECISIONS: Final = (DECISION_ADD_MORE, DECISION_SKIP)
 
 # Tandoor Recipes / Grocy (options)
 CONF_TANDOOR_URL: Final = "tandoor_url"
@@ -190,6 +194,11 @@ ACTIVE_STATUSES: Final = frozenset(
 # Items waiting for the user to decide something.
 DECISION_STATUSES: Final = frozenset(
     {ItemStatus.NEEDS_REVIEW, ItemStatus.CHECK_PANTRY, ItemStatus.LINK_PANTRY}
+)
+
+# Kroger Restock sent (or may have sent) these to the Kroger cart.
+CART_STATUSES: Final = frozenset(
+    {ItemStatus.IN_CART, ItemStatus.PUSHING, ItemStatus.CHECK_CART}
 )
 
 CHECK_CART_CONFIRM: Final = "confirm"

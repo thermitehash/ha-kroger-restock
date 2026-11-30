@@ -2,6 +2,66 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.1: Tandoor items already in the cart
+
+- **Reset on the order-confirmed email (status `placed`)**, using that
+  order's `placed_at`: the time the first email parsed as `placed` ("Order
+  Confirmed" / "Pickup Order Confirmed") was received. It's the moment the
+  cart became an order, and the same cut-off the untracked-items
+  reconciliation already uses. Later emails (ready, receipt) come hours or
+  days later; resetting on them would forget items already added to the next
+  cart. An order cancelled after it was placed still counts as the reset. If the
+  confirmation was missed, the receipt (`completed_at`) stands in, the same
+  fallback the order stock checks use; otherwise the record would never
+  reset for that order.
+- **A push that's in flight or unconfirmed (pending units) is in the
+  current cart**, whatever its old push time: those units were just sent.
+- **Removing a row that holds a question releases its Tandoor entries**, so
+  the next poll imports them again rather than losing them (they're still
+  unchecked in Tandoor).
+- **Add more reports `pushed: false`** when the units are on the list but
+  not in the cart (out of stock, held, push unconfirmed); the card says "not
+  in the cart yet" instead of a plain success.
+- **The cart record is the items themselves**, not a new list: in-cart,
+  pushing or check-cart items with units pushed (or pending) after the last
+  `placed_at`. No new storage to keep in sync, and removing an item from the
+  list removes it from the record.
+- **The question lives on the row that's in the cart** (`cart_duplicate` on
+  that item): the Tandoor item merges into it rather than standing as a
+  second row. Its status isn't changed, so order reconciliation, stock checks
+  and "mark received" treat it exactly as before.
+- **Waiting entries aren't attached to the row until Add more**, so a skipped
+  entry is never checked off in Tandoor when the row is received.
+- **New entries for a food already in the cart become their own item**
+  (pantry check first), instead of joining the in-cart item and pushing more
+  automatically as 0.18.0 did. Only something that would go to the cart is
+  checked; in-pantry and check-pantry results work as before.
+- **Choose (resolve_item) asks too** when the picked product is already in
+  the cart: "before a Tandoor item goes to the cart" covers a product you
+  pick.
+- **Add more after the order was placed starts a new row** for the new cart,
+  so the placed order's row (and its reconciliation) isn't changed.
+- **Questions survive the reset**: nothing is added without your answer, and
+  the entries are already recorded, so dropping the question would lose them.
+- **"by hand"** for typed items (card, Assist, to-do): the request named scan
+  and Tandoor; calling a typed item a scan would be wrong.
+- **A separate action (`already_in_cart_decision`)** rather than new values
+  for `pantry_decision`: its `skip` removes the item, which would remove the
+  scanned row here.
+- **Keys survive updates (standing rule).** The Tandoor token, Grocy key
+  and Kroger sign-in are never cleared or asked for again by an update, a
+  settings migration or reopening Configure: an empty key field keeps the
+  saved value (an empty *address* still disconnects, as the page says), and
+  every Configure page merges into the saved options. Settings stay config
+  entry 1.1. Any future format change goes through `async_migrate_entry`
+  (added now; it refuses entries saved by a newer release rather than guess),
+  and `tests/test_keys_preserved.py` upgrades a v0.18.0 entry with both keys
+  and checks they're kept and used. A release that changes settings says
+  "keys preserved" in its notes.
+- **A Tandoor item joins a scanned row still waiting on stock (or held)**,
+  raising its quantity: it isn't in the cart, so there's nothing to confirm.
+  An in-cart row from a placed order gets a new row instead (new cart).
+
 ## v0.18.0: Tandoor shopping list → pantry check → Kroger
 
 - **Built against Tandoor 2.7.8 and Grocy 4.7.1**, the versions of the

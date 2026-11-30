@@ -197,7 +197,7 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
         push_date = coordinator.next_push_date()
         items = []
         for entry, item in coordinator.recent_items():
-            row = _card_row(item, push_date)
+            row = _card_row(item, push_date, coordinator)
             added = int(entry.get("added") or 0)
             row.update(
                 {
@@ -219,9 +219,9 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
         # Every item waiting for the user to pick a product, oldest first,
         # not only recent ones: the card's Fix button counts and walks these.
         needs_fix = [
-            {**_card_row(item, push_date), "at": item.added_at.isoformat()}
+            {**_card_row(item, push_date, coordinator), "at": item.added_at.isoformat()}
             for item in coordinator.items
-            if item.status in FIX_STATUSES
+            if item.status in FIX_STATUSES or item.cart_duplicate
         ]
         todo = er.async_get(self.hass).async_get_entity_id(
             "todo", DOMAIN, f"{coordinator.config_entry.entry_id}_todo"
@@ -245,7 +245,9 @@ FIX_STATUSES = (
 )
 
 
-def _card_row(item: ListItem, push_date: Any) -> dict[str, object]:
+def _card_row(
+    item: ListItem, push_date: Any, coordinator: KrogerRestockCoordinator
+) -> dict[str, object]:
     """One list item as the scanner card shows it."""
     return {
         "item_id": item.id,
@@ -260,6 +262,22 @@ def _card_row(item: ListItem, push_date: Any) -> dict[str, object]:
         # Possible matches for the card's Fix pop-up.
         "candidates": list(item.candidates) if item.status in FIX_STATUSES else [],
         "tandoor": _tandoor_row(item),
+        "already_in_cart": _already_in_cart_row(item, coordinator),
+    }
+
+
+def _already_in_cart_row(
+    item: ListItem, coordinator: KrogerRestockCoordinator
+) -> dict[str, object] | None:
+    """Describe a Tandoor need waiting on Add more / Skip (already in the cart)."""
+    pending = item.cart_duplicate
+    if not pending:
+        return None
+    return {
+        "text": coordinator.cart_duplicate_text(item),
+        "quantity": max(1, int(pending.get("quantity") or 1)),
+        "food": pending.get("food_name"),
+        "note": pending.get("note"),
     }
 
 
@@ -319,7 +337,11 @@ class KrogerUntrackedSensor(KrogerRestockEntity, SensorEntity):
 
 
 class KrogerDecisionSensor(KrogerRestockEntity, SensorEntity):
-    """Items waiting on a decision: product choice, pantry link, check pantry."""
+    """Items waiting on a decision.
+
+    Product choice, pantry link, check pantry, and Tandoor items already in
+    the cart (Add more / Skip).
+    """
 
     _attr_translation_key = "waiting_on_decision"
     _attr_icon = "mdi:help-circle-outline"
@@ -333,7 +355,11 @@ class KrogerDecisionSensor(KrogerRestockEntity, SensorEntity):
     @property
     def native_value(self) -> int:
         """Return how many items wait on a decision."""
-        return sum(1 for i in self.coordinator.items if i.status in DECISION_STATUSES)
+        return sum(
+            1
+            for i in self.coordinator.items
+            if i.status in DECISION_STATUSES or i.cart_duplicate
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
@@ -348,6 +374,7 @@ class KrogerDecisionSensor(KrogerRestockEntity, SensorEntity):
                 1 for i in items if i.status == ItemStatus.CHECK_PANTRY
             ),
             "in_pantry": sum(1 for i in items if i.status == ItemStatus.IN_PANTRY),
+            "already_in_cart": sum(1 for i in items if i.cart_duplicate),
         }
         if self.coordinator.tandoor:
             attrs.update(self.coordinator.tandoor.status())

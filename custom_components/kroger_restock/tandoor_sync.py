@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from .barcode import BarcodeKind, normalize_barcode
 from .connections import ConnectionProblem, GrocyClient, TandoorClient
 from .const import (
+    CART_STATUSES,
     CONF_GROCY_KEY,
     CONF_GROCY_URL,
     CONF_PANTRY_CHECK,
@@ -54,6 +55,7 @@ from .pantry import (
     decide,
     need_text,
     normalise_name,
+    packages_for_kroger_size,
     usable_stock,
 )
 from .ranking import History, may_auto_use, rank, recommendation
@@ -313,8 +315,18 @@ class TandoorSync:
         return bool(cache[key])
 
     def _active_item_for(self, food_id: int) -> ListItem | None:
+        """Return the food's item that hasn't gone to the cart (entries join it).
+
+        Once an item is in the cart, new entries for the food become an item of
+        their own, checked against the cart record before anything is added.
+        """
         for item in self.coordinator.items:
-            if item.active and item.tandoor and item.tandoor.get("food_id") == food_id:
+            if (
+                item.active
+                and item.status not in CART_STATUSES
+                and item.tandoor
+                and item.tandoor.get("food_id") == food_id
+            ):
                 return item
         return None
 
@@ -515,6 +527,17 @@ class TandoorSync:
     async def _match(self, item: ListItem, decision: Decision) -> str:
         coordinator = self.coordinator
         food_id = str(item.tandoor["food_id"])
+        async with coordinator._lock:
+            in_cart = coordinator.cart_record_match(food_id=int(food_id), exclude=item)
+            if in_cart is not None:
+                # The food is already in this cart: ask instead of adding.
+                quantity = (
+                    decision.packages
+                    or (packages_for_kroger_size(decision, in_cart.size)[0])
+                )
+                coordinator.park_cart_duplicate(item, in_cart, quantity)
+                coordinator.mark_changed()
+                return "waiting"
         product = None
         remembered = self.state.get("food_matches", {}).get(food_id)
         if remembered:
@@ -559,17 +582,34 @@ class TandoorSync:
                         ]
                         coordinator.mark_changed()
                     return "waiting"
-        await self.async_settle(item, product)
-        return "ordered"
+        return await self.async_settle(item, product)
 
-    async def async_settle(self, item: ListItem, product: Any) -> None:
-        """Apply the matched product, size the order, and push as usual."""
+    async def async_settle(self, item: ListItem, product: Any) -> str:
+        """Apply the matched product, size the order, and push as usual.
+
+        Never adds what Kroger Restock already put in this cart (asks
+        instead), and joins a row for the same product that's still waiting
+        rather than adding a second row. Returns "ordered" or "waiting".
+        """
         coordinator = self.coordinator
         async with coordinator._lock:
             coordinator.size_tandoor_item(item, product)
+            in_cart = coordinator.cart_record_match(
+                product_id=product.product_id, upc=product.upc, exclude=item
+            )
+            if in_cart is not None:
+                coordinator.park_cart_duplicate(item, in_cart, item.quantity)
+                coordinator.mark_changed()
+                return "waiting"
+            row = coordinator.unordered_row_for(product.product_id, exclude=item)
+            if row is not None:
+                await coordinator.merge_into_row(item, row)
+                coordinator.mark_changed()
+                return "ordered" if row.status == ItemStatus.IN_CART else "waiting"
             coordinator._apply_product(item, product)
             await coordinator._settle(item, product)
             coordinator.mark_changed()
+        return "ordered"
 
     # ------------------------------------------------------------------
     # User decisions

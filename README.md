@@ -241,7 +241,7 @@ then items with no location ("Other").
 | `button.<store>_print_pdf` | Make (and print) the letter-size PDF |
 | `button.<store>_import_from_tandoor` | Import Tandoor's shopping list now |
 | `button.<store>_forget_purchase_history` | Clear the purchase and cart tallies used for recommendations |
-| `sensor.<store>_waiting_on_a_decision` | Items waiting on you: product choice, pantry link, check pantry (attributes: counts, Tandoor and Grocy status) |
+| `sensor.<store>_waiting_on_a_decision` | Items waiting on you: product choice, pantry link, check pantry, already in cart (attributes: counts, Tandoor and Grocy status) |
 
 ## Actions
 
@@ -429,6 +429,7 @@ See [Tandoor recipes and your pantry](#tandoor-recipes-and-your-pantry).
 | --- | --- | --- |
 | `kroger_restock.import_tandoor` | — | Import new Tandoor entries now; returns `imported`, `in_pantry`, `ordered`, `waiting` |
 | `kroger_restock.pantry_decision` | `item_id`, `decision` (`order` / `skip` / `have_it`) | Decide for an imported item |
+| `kroger_restock.already_in_cart_decision` | `item_id`, `decision` (`add_more` / `skip`) | Answer an **Already in cart** row: add the shortfall (1 if unknown), or skip it (Tandoor stays unchecked) |
 | `kroger_restock.link_pantry` | `item_id`, `grocy_product_id` | Link the food to a Grocy product (remembered) and check again |
 | `kroger_restock.search_pantry` | `query` | Search Grocy products by name (read-only; response only) |
 | `kroger_restock.forget_purchase_history` | — | Clear the purchase and cart tallies |
@@ -1034,6 +1035,11 @@ versions in Nov 2026), using field names from each project's own API schema.
 
 ### Setup
 
+Keys are kept: updates and settings changes never clear the Tandoor token,
+the Grocy key or your Kroger sign-in, and reopening Configure with the
+token or key field left empty keeps the saved one. (Emptying the *address*
+disconnects that app.)
+
 - **Tandoor**: the app's address as Home Assistant reaches it (for the
   Home Assistant app: `http://db21ed7f-tandoor-recipes`) and an API token
   (Tandoor → Settings → API) with read **and write** scope. Write is used
@@ -1094,8 +1100,39 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    …**) confirms, and the pick is remembered. An out-of-stock favourite is
    shown greyed and the next one is recommended. With no history, nothing is
    preselected. Nothing goes to the cart without a match.
-4. Matched items follow the normal list → cart rules.
-5. **Back to Tandoor** (on by default): an entry is checked off when its item
+4. **Already in the cart?** Before anything goes to the cart, in every
+   pantry-check mode (automatic too), Kroger Restock looks at its own cart
+   record: what *it* added since your last order, from scans or earlier
+   imports. If the same Kroger product (UPC / product ID), or the same Tandoor
+   food (through your remembered pick), is already there, nothing is added.
+   The row says **Already in cart (added Mon by scan)** (or *by Tandoor*;
+   *by hand* for typed items) with two buttons:
+   - **Add more**: adds the shortfall Kroger Restock worked out for this
+     entry (1 if it couldn't work one out); the Tandoor entries are then
+     checked off when the item is received.
+   - **Skip**: marks it handled. Nothing is added, and the Tandoor entries
+     stay unchecked.
+
+   These count in **Waiting on a decision** and are part of the card's **Fix**
+   walk-through. Until you answer, re-imports and re-polls never add it.
+   A Tandoor item for something you scanned this cart cycle joins that row
+   instead of making a second one (if the scanned row is still waiting on
+   stock, its quantity simply goes up).
+
+   **When the record resets:** when the *order confirmed* email for that cart
+   arrives (Kroger's "Order Confirmed" / "Pickup Order Confirmed" email,
+   status `placed` in [order tracking](#order-tracking-from-emails)).
+   Everything added before that email belongs to the placed order; the next
+   import adds normally. If that email was missed, the order's final receipt
+   stands in. Without order-email tracking, an item leaves the record when
+   it's received or removed from the list. A question still open when the
+   order is placed reads **In your last order (…)**; removing its row lets
+   the Tandoor entries be imported again on the next poll.
+
+   **Limit:** the Kroger cart can't be read. **Items added directly in the
+   Kroger app or website can't be seen**, so they may be added again.
+5. Matched items follow the normal list → cart rules.
+6. **Back to Tandoor** (on by default): an entry is checked off when its item
    is received (order email or marked received), or when you tap **Have it**.
    Adding to the cart alone doesn't. If Tandoor is unreachable, check-offs
    wait and are retried; the Kroger side never waits for Tandoor.
@@ -1115,7 +1152,8 @@ cart tally.
 
 In the scanner card, imported items show a **Tandoor** chip, the recipe note
 and the pantry decision; **Choose**, **Link** and **Check** open their
-pickers, and the **Fix** button walks through all of them. Status lines at
+pickers, **Already in cart** rows have **Add more** / **Skip**, and the
+**Fix** button walks through all of them. Status lines at
 the bottom show the last import and pantry check (or the error).
 
 ## Pre-order cart check
@@ -1158,7 +1196,9 @@ These come from Kroger's public API:
   as available.
 - **Existing cart contents can't be read.** Items already in your cart (added
   in the Kroger app) aren't on the Home Assistant list, and scanning one adds
-  another.
+  another. The same goes for Tandoor imports: the "already in cart" check
+  only sees what Kroger Restock itself added since the last order, never
+  items added directly in the Kroger app or website.
 - **Setup sign-in needs a computer** (see step 3).
 - Items typed in the to-do UI or spoken through Assist are recorded with
   source `manual`; use `add_item` with `source: assist` to tag them yourself.
@@ -1197,6 +1237,7 @@ These come from Kroger's public API:
 | Second stock check at pickup/delivery; ask about items out at either check | New in v0.17.0; tested with sample order emails; not yet live |
 | Untracked-items count (order item count vs. pushed units) | New in v0.17.3; tested with sample order emails; not yet live. Assumes Kroger's item count is in units |
 | Tandoor import, pantry check, history ranking, check-off | New in v0.18.0; tested against fakes shaped from the Tandoor 2.7.8 and Grocy 4.7.1 schemas; not yet run against the real apps |
+| Tandoor items already in the cart: ask instead of adding; reset on the order-confirmed email | New in v0.18.1; unit tests with sample order emails; not yet live |
 | Shortcut Perform Action returning response data | **Verified live** (HA iOS app: the `scan_upc` response JSON reached the Shortcut) |
 | Whether the cart accepts an out-of-stock UPC | Unknown (`tests/test_live_cart.py`, run locally). The integration never pushes out-of-stock items either way |
 | Refresh-token lifetime | Unknown |
