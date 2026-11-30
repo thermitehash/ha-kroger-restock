@@ -352,7 +352,7 @@ describe("v0.18.2 how much to order", () => {
     const card = await mount(
       makeHass([
         row({ item_id: "a", status: "needs_review", tandoor: { order: line, order_comparable: true } }),
-        row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 sticks with 16 oz — suggest 1", order_comparable: false } }),
+        row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 cups with 32 oz — suggest 1", order_comparable: false } }),
       ]).hass,
     );
     const lines = $$(card, ".order-line");
@@ -373,7 +373,7 @@ describe("v0.18.2 how much to order", () => {
   });
 
   it("the Fix walk-through asks How many? with a stepper", async () => {
-    const r = row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 sticks with 16 oz — suggest 1", order_comparable: false } });
+    const r = row({ item_id: "b", status: "confirm_quantity", tandoor: { order: "Can't compare 2 cups with 32 oz — suggest 1", order_comparable: false } });
     const { hass, sent } = makeHass([r], { confirm_quantity: { result: "in_cart" } }, { needs_fix: [r] });
     const card = await mount(hass);
     ($(card, "button.fixall") as HTMLButtonElement).click();

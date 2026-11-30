@@ -416,16 +416,12 @@ async def test_no_conversion_and_empty_pantry_orders_one_package(
     tandoor.add(3, "Butter", 2, "sticks")
     await run_import(hass)
     butter = by_name(connected, "Butter")
-    # Sticks can't be compared with "16 oz": 1 is only a suggestion, so in
-    # "Ask when unsure" it waits for the quantity to be confirmed.
-    assert butter.status is ItemStatus.CONFIRM_QUANTITY
+    # A butter stick is 4 oz: 2 sticks fit in one 16 oz package.
+    assert butter.status is ItemStatus.IN_CART
     assert butter.quantity == 1
     assert butter.tandoor["order"]["line"] == (
-        "Can't compare 2 sticks with 16 oz — suggest 1"
+        "Need 2 sticks · Kroger: 16 oz = 4 sticks → order 1"
     )
-    assert fake_api.cart_lines == []
-    await call(hass, "confirm_quantity", item_id=butter.id)
-    assert butter.status is ItemStatus.IN_CART
     assert fake_api.cart_lines == [("0000000000301", 1)]
 
 
@@ -452,9 +448,8 @@ async def test_no_conversion_and_some_stock_waits_then_order_or_skip(
     await hass.async_block_till_done()
     assert hass.states.get(DECISIONS).state == "1"
     result = await call(hass, "pantry_decision", item_id=butter.id, decision="order")
-    assert result["status"] == "confirm_quantity"  # sticks vs 16 oz: suggest 1
-    await call(hass, "confirm_quantity", item_id=butter.id, quantity=2)
-    assert fake_api.cart_lines == [("0000000000301", 2)]
+    assert result["result"] == "ordered"
+    assert fake_api.cart_lines == [("0000000000301", 1)]
 
 
 async def test_skip_removes_and_is_not_reimported(
@@ -1685,6 +1680,20 @@ async def test_linking_a_not_in_pantry_item_later_is_remembered(
         ),
         ([(2, "cups")], "1 lb", 1, "Can't compare 2 cups with 1 lb — suggest 1", False),
         (
+            [(2, "sticks")],
+            "16 oz",
+            1,
+            "Need 2 sticks (Broccoli Cheese Soup) · Kroger: 16 oz = 4 sticks → order 1",
+            True,
+        ),
+        (
+            [(6, "sticks")],
+            "1 lb",
+            2,
+            "Need 6 sticks (Broccoli Cheese Soup) · Kroger: 1 lb = 4 sticks → order 2",
+            True,
+        ),
+        (
             [(2, "cups")],
             None,
             1,
@@ -1698,13 +1707,34 @@ def test_order_line(
 ) -> None:
     from custom_components.kroger_restock.pantry import (
         Decision,
+        food_conversions,
         order_line,
     )
 
     line = order_line(
-        Decision("order", recipe_need=need), size, ["Broccoli Cheese Soup"]
+        Decision("order", recipe_need=need),
+        size,
+        ["Broccoli Cheese Soup"],
+        food_conversions("Butter"),  # sticks only mean something for butter
     )
     assert (line.count, line.text, line.comparable) == (count, text, comparable)
+
+
+def test_sticks_only_for_butter() -> None:
+    from custom_components.kroger_restock.pantry import (
+        Decision,
+        food_conversions,
+        order_line,
+    )
+
+    need = Decision("order", recipe_need=[(2, "sticks")])
+    assert food_conversions("Margarine") and food_conversions("unsalted butter")
+    assert food_conversions("Peanut butter") == []
+    assert not order_line(
+        need, "16 oz", food=food_conversions("Peanut butter")
+    ).comparable
+    # A stick is weight: never compared with a volume.
+    assert not order_line(need, "1 qt", food=food_conversions("Butter")).comparable
 
 
 def test_order_line_with_pantry_stock() -> None:
@@ -1788,23 +1818,32 @@ async def test_stepper_overrides_the_computed_count(
     assert fake_api.cart_lines[-1] == ("0000000000102", 5)
 
 
+def broth(fake_api: FakeKrogerApi) -> None:
+    carton = make_product("0000000000501", "Chicken Broth", size="32 oz")
+    fake_api.add(carton)
+    fake_api.search_results["chicken broth"] = [carton]
+
+
 async def test_cant_compare_waits_in_ask_mode_and_stepper_sets_it(
     hass: HomeAssistant,
     connected: MockConfigEntry,
     tandoor: FakeTandoor,
     fake_api: FakeKrogerApi,
 ) -> None:
-    kroger_products(fake_api)
-    tandoor.add(3, "Butter", 2, "sticks")  # Grocy empty: not in pantry
+    broth(fake_api)
+    tandoor.add(5, "Chicken broth", 2, "cups")  # cups vs a 32 oz (weight) carton
     await run_import(hass)
-    butter = by_name(connected, "Butter")
-    assert butter.status is ItemStatus.CONFIRM_QUANTITY
+    item = by_name(connected, "Chicken broth")
+    assert item.status is ItemStatus.CONFIRM_QUANTITY
+    assert (
+        item.tandoor["order"]["line"] == "Can't compare 2 cups with 32 oz — suggest 1"
+    )
     await hass.async_block_till_done()
     assert hass.states.get(DECISIONS).attributes["confirm_quantity"] == 1
-    await call(hass, "set_quantity", item_id=butter.id, quantity=2)
-    assert butter.status is ItemStatus.CONFIRM_QUANTITY  # still waits
-    await call(hass, "confirm_quantity", item_id=butter.id)
-    assert fake_api.cart_lines == [("0000000000301", 2)]
+    await call(hass, "set_quantity", item_id=item.id, quantity=2)
+    assert item.status is ItemStatus.CONFIRM_QUANTITY  # still waits
+    await call(hass, "confirm_quantity", item_id=item.id)
+    assert fake_api.cart_lines == [("0000000000501", 2)]
 
 
 async def test_cant_compare_goes_through_in_automatic_mode(
@@ -1813,11 +1852,11 @@ async def test_cant_compare_goes_through_in_automatic_mode(
     tandoor: FakeTandoor,
     fake_api: FakeKrogerApi,
 ) -> None:
-    kroger_products(fake_api)
+    broth(fake_api)
     hass.config_entries.async_update_entry(
         connected, options={**connected.options, "pantry_check": "auto"}
     )
-    tandoor.add(3, "Butter", 2, "sticks")
+    tandoor.add(5, "Chicken broth", 2, "cups")
     await run_import(hass)
-    assert by_name(connected, "Butter").status is ItemStatus.IN_CART
-    assert fake_api.cart_lines == [("0000000000301", 1)]
+    assert by_name(connected, "Chicken broth").status is ItemStatus.IN_CART
+    assert fake_api.cart_lines == [("0000000000501", 1)]

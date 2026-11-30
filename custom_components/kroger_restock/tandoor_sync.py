@@ -57,6 +57,7 @@ from .pantry import (
     PantryState,
     clean_food_name,
     decide,
+    food_conversions,
     need_summary,
     need_text,
     normalise_name,
@@ -472,6 +473,8 @@ class TandoorSync:
         tandoor_conv = (
             await self._tandoor_conversions(food_id) if self.tandoor_enabled else []
         )
+        # Food facts (a butter stick is 4 oz) after Tandoor's own conversions.
+        tandoor_conv = [*tandoor_conv, *food_conversions(food_search(item))]
         checked_at = _now_iso()
         if force_order or not self.grocy_enabled:
             lookup = await self._kroger_lookup(item)
@@ -685,7 +688,9 @@ class TandoorSync:
             in_cart = coordinator.cart_record_match(food_id=int(food_id), exclude=item)
             if in_cart is not None:
                 # The food is already in this cart: ask instead of adding.
-                quantity = order_line(decision, in_cart.size).count
+                quantity = order_line(
+                    decision, in_cart.size, food=food_conversions(food_search(item))
+                ).count
                 coordinator.park_cart_duplicate(item, in_cart, quantity)
                 coordinator.mark_changed()
                 return "waiting"

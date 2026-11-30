@@ -10,6 +10,11 @@ Decisions made while building, each with a one-line reason. Newest first.
   said never). Kroger's "oz" is weight; "fl oz" is volume, so cups vs a
   "16 oz" package is "can't compare".
 - **Word sizes are read** ("Half Gallon", "Gallon", "Each", "Dozen").
+- **A butter or margarine stick is 4 oz** (a food-specific unit fact, weight
+  to weight, so it doesn't break "never volume↔weight"); used for the Kroger
+  package count and the Grocy comparison. Foods whose name also says peanut,
+  almond, cashew, nut, apple, cocoa, shea or sunflower are left out. A stick
+  is never compared with a volume.
 - **The need is summed in the first entry's unit**; if entries can't be
   summed (different kinds), it's "can't compare".
 - **Can't compare waits only in Ask when unsure** (new status

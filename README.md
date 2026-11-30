@@ -1112,7 +1112,8 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
      Kroger: Half gallon = 8 cups → order 1**. The count is the need ÷ the
      matched product's package size, rounded up, whenever both are the same
      kind (volume, weight, or count including "each" / "ct"). Volume is
-     never converted to weight.
+     never converted to weight. A stick of butter or margarine counts as
+     4 oz.
    - *Pantry linked*: **Have 2 cups · need 6 cups · short 4 cups → order 1**
      (Grocy's purchase unit wins when it has one).
    - *Size unreadable or a different kind*: **Can't compare 2 cups with

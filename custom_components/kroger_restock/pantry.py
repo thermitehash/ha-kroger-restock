@@ -597,19 +597,59 @@ class OrderLine:
     comparable: bool  # False: the size couldn't be compared, 1 is a guess
 
 
-def _same_kind(from_unit: str, to_unit: str) -> float | None:
-    """Return the standard factor for same-kind units (never volume <-> weight)."""
-    return standard_factor(from_unit, to_unit)
+# Food-specific unit facts: a stick of butter or margarine is 4 oz (1/4 lb).
+STICK_OUNCES = 4.0
+_STICK_FOODS = frozenset({"butter", "margarine"})
+_NOT_STICK_FOODS = frozenset(
+    {"peanut", "almond", "cashew", "nut", "apple", "cocoa", "shea", "sunflower"}
+)
 
 
-def recipe_total(parts: list[tuple[float, str]]) -> tuple[float, str] | None:
+def food_conversions(food: str) -> list[Conversion]:
+    """Return unit facts for this food ("stick" for butter and margarine)."""
+    words = set(normalise_name(food).split())
+    if words & _STICK_FOODS and not words & _NOT_STICK_FOODS:
+        return [Conversion("stick", "ounce", STICK_OUNCES)]
+    return []
+
+
+def _same_kind(
+    from_unit: str,
+    to_unit: str,
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> float | None:
+    """Return the factor between units: standard same-kind, or a food fact.
+
+    Never volume <-> weight: only standard factors and the food's own unit
+    facts (a butter stick is 4 oz) are used.
+    """
+    if (factor := standard_factor(from_unit, to_unit)) is not None:
+        return factor
+    for conv in food:
+        if not conv.factor:
+            continue
+        for src, dst, f in (
+            (conv.from_unit, conv.to_unit, conv.factor),
+            (conv.to_unit, conv.from_unit, 1 / conv.factor),
+        ):
+            first = standard_factor(from_unit, src)
+            last = standard_factor(dst, to_unit)
+            if first is not None and last is not None:
+                return first * f * last
+    return None
+
+
+def recipe_total(
+    parts: list[tuple[float, str]],
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> tuple[float, str] | None:
     """All parts in the first part's unit (same kind only), or None."""
     if not parts:
         return None
     unit = parts[0][1]
     total = 0.0
     for amount, part_unit in parts:
-        factor = _same_kind(part_unit, unit)
+        factor = _same_kind(part_unit, unit, food)
         if factor is None:
             return None
         total += amount * factor
@@ -625,8 +665,11 @@ def need_summary(parts: list[tuple[float, str]], recipes: list[str]) -> str:
 
 
 def order_line(
-    decision: Decision, kroger_size: str | None, recipes: list[str] = ()
-) -> OrderLine:  # type: ignore[assignment]
+    decision: Decision,
+    kroger_size: str | None,
+    recipes: list[str] = (),  # type: ignore[assignment]
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> OrderLine:
     """How many Kroger packages to order for one food.
 
     With a linked pantry product: "Have 2 cups · need 6 cups · short 4 cups
@@ -650,7 +693,7 @@ def order_line(
                 decision.packages, f"{prefix} → order {decision.packages}", True
             )
         if size is not None and size[0] > 0:
-            factor = _same_kind(size[1], unit)
+            factor = _same_kind(size[1], unit, food)
             if factor is not None:
                 package = size[0] * factor
                 n = max(1, math.ceil(decision.shortfall / package - 1e-9))
@@ -660,9 +703,9 @@ def order_line(
         )
     parts = list(decision.recipe_need)
     summary = need_summary(parts, list(recipes))
-    total = recipe_total(parts)
+    total = recipe_total(parts, food)
     if total is not None and size is not None and size[0] > 0 and total[0] > 0:
-        factor = _same_kind(size[1], total[1])
+        factor = _same_kind(size[1], total[1], food)
         if factor is not None:
             package = size[0] * factor
             n = max(1, math.ceil(total[0] / package - 1e-9))

@@ -87,7 +87,7 @@ from .const import (
 )
 from .links import PRODUCT_ID, product_id_from_text
 from .matching import match_item
-from .pantry import Decision, order_line
+from .pantry import Decision, food_conversions, order_line
 from .schedule import check_spacing, in_order_window, next_window_start, waited_too_long
 from .store import (
     MAX_LOOKUP_CACHE,
@@ -553,7 +553,10 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             stock_unit=order.get("stock_unit"),
             recipe_need=[tuple(p) for p in order.get("recipe_need") or []],
         )
-        line = order_line(decision, product.size, order.get("recipes") or [])
+        food = str(item.tandoor.get("search") or item.tandoor.get("food_name") or "")
+        line = order_line(
+            decision, product.size, order.get("recipes") or [], food_conversions(food)
+        )
         order.update(
             {
                 "line": line.text,
