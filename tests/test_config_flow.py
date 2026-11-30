@@ -200,6 +200,14 @@ async def test_reauth(
     reason: str,
 ) -> None:
     flow_api.profile_id = profile_id
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={
+            **config_entry.options,
+            "tandoor_token": "tandoor-tok",
+            "grocy_api_key": "grocy-key",
+        },
+    )
     result = await config_entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
@@ -216,6 +224,9 @@ async def test_reauth(
         assert config_entry.data["location_id"] == LOCATION_ID
     else:
         assert config_entry.data["token"]["access_token"] == "user-access-token"
+    # Signing in to Kroger again never touches the other keys.
+    assert config_entry.options["tandoor_token"] == "tandoor-tok"
+    assert config_entry.options["grocy_api_key"] == "grocy-key"
 
 
 async def test_options_settings(

@@ -37,6 +37,16 @@ Decisions made while building, each with a one-line reason. Newest first.
 - **A separate action (`already_in_cart_decision`)** rather than new values
   for `pantry_decision`: its `skip` removes the item, which would remove the
   scanned row here.
+- **Keys survive updates (standing rule).** The Tandoor token, Grocy key
+  and Kroger sign-in are never cleared or asked for again by an update, a
+  settings migration or reopening Configure: an empty key field keeps the
+  saved value (an empty *address* still disconnects, as the page says), and
+  every Configure page merges into the saved options. Settings stay config
+  entry 1.1. Any future format change goes through `async_migrate_entry`
+  (added now; it refuses entries saved by a newer release rather than guess),
+  and `tests/test_keys_preserved.py` upgrades a v0.18.0 entry with both keys
+  and checks they're kept and used. A release that changes settings says
+  "keys preserved" in its notes.
 - **A Tandoor item joins a scanned row still waiting on stock (or held)**,
   raising its quantity: it isn't in the cart, so there's nothing to confirm.
   An in-cart row from a placed order gets a new row instead (new cart).

@@ -1035,6 +1035,11 @@ versions in Nov 2026), using field names from each project's own API schema.
 
 ### Setup
 
+Keys are kept: updates and settings changes never clear the Tandoor token,
+the Grocy key or your Kroger sign-in, and reopening Configure with the
+token or key field left empty keeps the saved one. (Emptying the *address*
+disconnects that app.)
+
 - **Tandoor**: the app's address as Home Assistant reaches it (for the
   Home Assistant app: `http://db21ed7f-tandoor-recipes`) and an API token
   (Tandoor → Settings → API) with read **and write** scope. Write is used

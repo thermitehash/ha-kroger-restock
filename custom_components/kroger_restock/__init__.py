@@ -51,6 +51,27 @@ class KrogerRuntimeData:
 type KrogerConfigEntry = ConfigEntry[KrogerRuntimeData]
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Upgrade stored settings from an older release.
+
+    Settings are stored as config entry 1.1 (Kroger sign-in in ``data``,
+    everything set under Configure, including the Tandoor token and Grocy key,
+    in ``options``). Any future format change goes here and must carry the
+    Kroger credentials, the Tandoor token and the Grocy key over unchanged;
+    tests/test_keys_preserved.py upgrades a v0.18.0 entry to check that.
+    """
+    if entry.version > 1:
+        # Saved by a newer release: leave it untouched rather than guess.
+        _LOGGER.error(
+            "Settings were saved by a newer Kroger Restock (version %s.%s); "
+            "update the integration",
+            entry.version,
+            entry.minor_version,
+        )
+        return False
+    return True
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register actions and the scanner card once for the integration."""
     async_setup_services(hass)
