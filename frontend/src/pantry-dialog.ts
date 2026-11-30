@@ -38,9 +38,10 @@ export function decisionLine(response: ScanResponse & Record<string, any>, name:
     case "skipped":
       return { text: `Skipped: ${name}`, tone: "info" };
     case "added":
-      return response.error
-        ? { text: `Added ${response.added ?? 1} more, cart push pending: ${name}`, tone: "warning" }
-        : { text: `Added ${response.added ?? 1} more: ${name}`, tone: "success" };
+      if (response.error) return { text: `Added ${response.added ?? 1} more, cart push pending: ${name}`, tone: "warning" };
+      if (response.pushed === false)
+        return { text: `Added ${response.added ?? 1} more, not in the cart yet: ${name}`, tone: "info" };
+      return { text: `Added ${response.added ?? 1} more: ${name}`, tone: "success" };
     case "have_it":
       return { text: `Have it: ${name}`, tone: "success" };
     case "ordered":

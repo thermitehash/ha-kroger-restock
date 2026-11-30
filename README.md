@@ -1123,8 +1123,11 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    arrives (Kroger's "Order Confirmed" / "Pickup Order Confirmed" email,
    status `placed` in [order tracking](#order-tracking-from-emails)).
    Everything added before that email belongs to the placed order; the next
-   import adds normally. Without order-email tracking, an item leaves the
-   record when it's received or removed from the list.
+   import adds normally. If that email was missed, the order's final receipt
+   stands in. Without order-email tracking, an item leaves the record when
+   it's received or removed from the list. A question still open when the
+   order is placed reads **In your last order (…)**; removing its row lets
+   the Tandoor entries be imported again on the next poll.
 
    **Limit:** the Kroger cart can't be read. **Items added directly in the
    Kroger app or website can't be seen**, so they may be added again.

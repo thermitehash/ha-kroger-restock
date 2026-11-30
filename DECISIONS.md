@@ -10,7 +10,18 @@ Decisions made while building, each with a one-line reason. Newest first.
   cart became an order, and the same cut-off the untracked-items
   reconciliation already uses. Later emails (ready, receipt) come hours or
   days later; resetting on them would forget items already added to the next
-  cart. An order cancelled after it was placed still counts as the reset.
+  cart. An order cancelled after it was placed still counts as the reset. If the
+  confirmation was missed, the receipt (`completed_at`) stands in, the same
+  fallback the order stock checks use; otherwise the record would never
+  reset for that order.
+- **A push that's in flight or unconfirmed (pending units) is in the
+  current cart**, whatever its old push time: those units were just sent.
+- **Removing a row that holds a question releases its Tandoor entries**, so
+  the next poll imports them again rather than losing them (they're still
+  unchecked in Tandoor).
+- **Add more reports `pushed: false`** when the units are on the list but
+  not in the cart (out of stock, held, push unconfirmed); the card says "not
+  in the cart yet" instead of a plain success.
 - **The cart record is the items themselves**, not a new list: in-cart,
   pushing or check-cart items with units pushed (or pending) after the last
   `placed_at`. No new storage to keep in sync, and removing an item from the

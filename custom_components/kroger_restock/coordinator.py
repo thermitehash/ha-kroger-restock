@@ -556,9 +556,12 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         """When the last order was placed (its order-confirmed email); None = never.
 
         The Kroger cart can't be read, so "in the cart" means what Kroger
-        Restock sent there after this moment.
+        Restock sent there after this moment. If an order's confirmation was
+        missed, its receipt (completed) time stands in, as elsewhere.
         """
-        placed = [o.placed_at for o in self.data.orders if o.placed_at]
+        placed = [
+            when for o in self.data.orders if (when := o.placed_at or o.completed_at)
+        ]
         return max(placed) if placed else None
 
     def in_cart_record(self, item: ListItem) -> bool:
@@ -567,6 +570,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             return False
         if item.pushed_quantity + item.pending_push <= 0:
             return False
+        if item.pending_push > 0:
+            # A push in flight or unconfirmed: those units went to this cart.
+            return True
         cutoff = self.cart_cutoff()
         return cutoff is None or (item.cart_pushed_at or item.added_at) > cutoff
 
@@ -629,6 +635,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             how = "scan"
         else:
             how = "hand"
+        if not self.in_cart_record(item):
+            # Asked before the order was placed; that cart is an order now.
+            return f"In your last order (added {day} by {how})"
         return f"Already in cart (added {day} by {how})"
 
     @staticmethod
@@ -653,6 +662,21 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         known = self.data.tandoor.setdefault("entries", {})
         for entry in entries:
             known[str(entry["id"])] = item.id
+
+    def _release_question(self, item: ListItem) -> None:
+        """Let a removed row's waiting Tandoor entries be imported again.
+
+        The entries are forgotten as imported, so the next Tandoor poll picks
+        them up again (they're still unchecked in Tandoor) instead of losing
+        the need with the row.
+        """
+        pending = item.cart_duplicate
+        if not pending:
+            return
+        known = self.data.tandoor.get("entries", {})
+        for entry in pending.get("entries") or []:
+            known.pop(str(entry["id"]), None)
+        item.cart_duplicate = None
 
     def park_cart_duplicate(
         self, item: ListItem, existing: ListItem, quantity: int
@@ -715,19 +739,20 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 self._changed()
                 return {**result, "result": "skipped"}
             quantity = max(1, int(pending.get("quantity") or 1))
-            if self.in_cart_record(item):
-                item.cart_duplicate = None
-                self._attach_tandoor(item, pending)
-                outcome = await self._bump_duplicate(item, quantity)
-                target = item
+            target: ListItem | None = item if self.in_cart_record(item) else None
+            product = None
+            if target is None and item.product_id:
+                # That cart has been ordered since: add to the new cart, joining
+                # a row for the product there (or still waiting) if any.
+                product = await self._get_product(item.product_id)
+                target = self.cart_record_match(
+                    product_id=item.product_id, upc=item.upc, exclude=item
+                ) or self.unordered_row_for(item.product_id, exclude=item)
+            item.cart_duplicate = None
+            if target is not None:
+                self._attach_tandoor(target, pending)
+                outcome = await self._bump_duplicate(target, quantity)
             else:
-                # That cart has been ordered since: a new row for the new cart.
-                product = (
-                    await self._get_product(item.product_id)
-                    if item.product_id
-                    else None
-                )
-                item.cart_duplicate = None
                 target = ListItem(
                     name=item.name,
                     status=ItemStatus.UNMATCHED,
@@ -741,7 +766,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 else:
                     self._apply_product(target, product)
                     outcome = await self._settle(target, product)
-                self._point_entries(list(pending.get("entries") or []), target)
+            self._point_entries(list(pending.get("entries") or []), target)
             self._remember(outcome, ItemSource.TANDOOR)
             self._changed()
         result.update(
@@ -751,6 +776,11 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 "added": quantity,
                 "quantity": target.quantity,
                 "status": str(target.status),
+                # False: on the list but not in the cart yet (out of stock,
+                # held, or a push waiting to be confirmed).
+                "pushed": target.status == ItemStatus.IN_CART
+                and target.pushed_quantity >= target.quantity
+                and outcome.error is None,
             }
         )
         if outcome.error:
@@ -1278,6 +1308,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 "action": action,
             }
             if action == CHECK_CART_REMOVE:
+                self._release_question(item)
                 self.data.items.remove(item)
                 self._changed()
                 result["status"] = "removed"
@@ -1736,12 +1767,10 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             existing = self._find_active(product_id=product.product_id)
             if existing is not None and existing is not item:
                 self.data.items.remove(item)
-                if item.tandoor and not existing.tandoor:
+                if item.tandoor:
                     # Keep the Tandoor entries (for check-off on receipt).
-                    existing.tandoor = item.tandoor
-                    entries = self.data.tandoor.get("entries", {})
-                    for e in item.tandoor.get("entries", []):
-                        entries[str(e["id"])] = existing.id
+                    self._attach_tandoor(existing, item.tandoor)
+                    self._point_entries(item.tandoor.get("entries", []), existing)
                 outcome = await self._recording(
                     record, self._bump_duplicate(existing, item.quantity)
                 )
@@ -1898,6 +1927,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         pushed_units = 0
         error = None
         if quantity <= 0:
+            self._release_question(item)
             self.data.items = [i for i in self.data.items if i.id != item.id]
             result = "removed"
         else:
@@ -1965,6 +1995,9 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         """Remove items from the list (and our records) for good."""
         async with self._lock:
             ids = set(item_ids)
+            for item in self.data.items:
+                if item.id in ids:
+                    self._release_question(item)
             self.data.items = [i for i in self.data.items if i.id not in ids]
             self._changed()
 

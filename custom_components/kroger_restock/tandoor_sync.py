@@ -527,17 +527,17 @@ class TandoorSync:
     async def _match(self, item: ListItem, decision: Decision) -> str:
         coordinator = self.coordinator
         food_id = str(item.tandoor["food_id"])
-        in_cart = coordinator.cart_record_match(food_id=int(food_id), exclude=item)
-        if in_cart is not None:
-            # The food is already in this cart: ask instead of adding.
-            quantity = (
-                decision.packages
-                or (packages_for_kroger_size(decision, in_cart.size)[0])
-            )
-            async with coordinator._lock:
+        async with coordinator._lock:
+            in_cart = coordinator.cart_record_match(food_id=int(food_id), exclude=item)
+            if in_cart is not None:
+                # The food is already in this cart: ask instead of adding.
+                quantity = (
+                    decision.packages
+                    or (packages_for_kroger_size(decision, in_cart.size)[0])
+                )
                 coordinator.park_cart_duplicate(item, in_cart, quantity)
                 coordinator.mark_changed()
-            return "waiting"
+                return "waiting"
         product = None
         remembered = self.state.get("food_matches", {}).get(food_id)
         if remembered:
@@ -605,7 +605,7 @@ class TandoorSync:
             if row is not None:
                 await coordinator.merge_into_row(item, row)
                 coordinator.mark_changed()
-                return "ordered"
+                return "ordered" if row.status == ItemStatus.IN_CART else "waiting"
             coordinator._apply_product(item, product)
             await coordinator._settle(item, product)
             coordinator.mark_changed()

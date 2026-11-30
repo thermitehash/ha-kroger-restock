@@ -265,6 +265,13 @@ describe("Already in cart", () => {
     expect(sent[0]).toMatchObject({ service: "already_in_cart_decision", service_data: { item_id: "d", decision: "skip" } });
   });
 
+  it("Add more that isn't in the cart yet says so", () => {
+    expect(decisionLine({ result: "added", added: 2, pushed: false } as any, "Eggs")).toEqual({
+      text: "Added 2 more, not in the cart yet: Eggs",
+      tone: "info",
+    });
+  });
+
   it("a product pick that's already in the cart says so", async () => {
     const { resultLine } = await import("../src/text");
     expect(resultLine({ result: "already_in_cart", name: "Flour", message: "Already in cart (added Mon by scan)" }).text).toBe(
