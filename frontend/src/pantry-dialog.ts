@@ -1,6 +1,8 @@
 // Pantry pop-up for items imported from Tandoor:
 // - "link": pick the Grocy product for this food (remembered), or order / skip;
-// - "check": the amounts can't be compared, so Order / Skip / Have it.
+// - "check": the amounts can't be compared, so Order / Skip / Have it;
+// - "cart": Kroger Restock already put it in the cart since the last order,
+//   so Add more / Skip.
 // Appended to document.body; uses the page's Home Assistant theme variables.
 
 import { LitElement, css, html, nothing } from "lit";
@@ -12,6 +14,15 @@ export interface PantryItem {
   name: string;
   status: string;
   tandoor?: { note?: string | null; pantry?: string | null; checked?: string | null; food?: string | null } | null;
+  already_in_cart?: AlreadyInCart | null;
+}
+
+/** A Tandoor need waiting because the product is already in the cart. */
+export interface AlreadyInCart {
+  text: string;
+  quantity: number;
+  food?: string | null;
+  note?: string | null;
 }
 
 export interface PantryProduct {
@@ -20,12 +31,16 @@ export interface PantryProduct {
   stock_unit?: string;
 }
 
-export type PantryMode = "link" | "check";
+export type PantryMode = "link" | "check" | "cart";
 
 export function decisionLine(response: ScanResponse & Record<string, any>, name: string): { text: string; tone: "success" | "info" | "warning" | "error" } {
   switch (response.result) {
     case "skipped":
       return { text: `Skipped: ${name}`, tone: "info" };
+    case "added":
+      return response.error
+        ? { text: `Added ${response.added ?? 1} more, cart push pending: ${name}`, tone: "warning" }
+        : { text: `Added ${response.added ?? 1} more: ${name}`, tone: "success" };
     case "have_it":
       return { text: `Have it: ${name}`, tone: "success" };
     case "ordered":
@@ -119,7 +134,16 @@ export class RestockPantryDialog extends LitElement {
   }
 
   async decide(decision: "order" | "skip" | "have_it"): Promise<void> {
+    if (this.mode === "cart") {
+      await this.cart(decision === "skip" ? "skip" : "add_more");
+      return;
+    }
     await this.run("pantry_decision", { item_id: this.item.item_id, decision });
+  }
+
+  /** Add more / Skip for an item that's already in the cart. */
+  async cart(decision: "add_more" | "skip"): Promise<void> {
+    await this.run("already_in_cart_decision", { item_id: this.item.item_id, decision });
   }
 
   private async run(service: string, data: Record<string, unknown>): Promise<void> {
@@ -136,8 +160,9 @@ export class RestockPantryDialog extends LitElement {
   }
 
   render() {
-    const t = this.item.tandoor ?? {};
-    const title = this.mode === "link" ? "Link to pantry item" : "Check pantry";
+    const cart = this.mode === "cart" ? this.item.already_in_cart : undefined;
+    const t = cart ? { food: cart.food, note: cart.note, pantry: cart.text, checked: null } : (this.item.tandoor ?? {});
+    const title = this.mode === "link" ? "Link to pantry item" : this.mode === "cart" ? "Already in cart" : "Check pantry";
     const progress =
       this.progress && this.progress.total > 1
         ? html`<span class="progress">${this.progress.index} of ${this.progress.total}</span>`
@@ -158,9 +183,11 @@ export class RestockPantryDialog extends LitElement {
             </div>`
           : nothing}
         ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
-        ${this.mode === "link" ? this.renderLink() : this.renderCheck()}
+        ${this.mode === "link" ? this.renderLink() : this.mode === "cart" ? this.renderCart() : this.renderCheck()}
         <footer>
-          <button class="skip-item" @click=${() => this.decide("skip")} ?disabled=${this.busy}>Skip item</button>
+          <button class="skip-item" @click=${() => this.decide("skip")} ?disabled=${this.busy}>
+            ${this.mode === "cart" ? "Skip" : "Skip item"}
+          </button>
           <span class="right">
             ${this.progress && this.progress.index < this.progress.total
               ? html`<button class="later" @click=${this.skipForNow} ?disabled=${this.busy}>Next</button>`
@@ -176,6 +203,15 @@ export class RestockPantryDialog extends LitElement {
     return html`<div class="choices">
       <button class="primary" @click=${() => this.decide("order")} ?disabled=${this.busy}>Order</button>
       <button class="secondary" @click=${() => this.decide("have_it")} ?disabled=${this.busy}>Have it</button>
+    </div>`;
+  }
+
+  private renderCart() {
+    const n = this.item.already_in_cart?.quantity ?? 1;
+    return html`<div class="choices">
+      <button class="primary" @click=${() => this.cart("add_more")} ?disabled=${this.busy}>
+        Add ${n} more
+      </button>
     </div>`;
   }
 

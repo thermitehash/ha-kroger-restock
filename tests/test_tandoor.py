@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -16,7 +17,8 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.kroger_restock.connections import ConnectionProblem
-from custom_components.kroger_restock.const import DOMAIN, ItemStatus
+from custom_components.kroger_restock.const import DOMAIN, ItemSource, ItemStatus
+from custom_components.kroger_restock.store import ListItem
 
 from .helpers import FakeKrogerApi, make_product
 
@@ -1054,3 +1056,324 @@ async def test_grocy_client_requests_and_errors(
     with pytest.raises(ConnectionProblem) as err:
         await client.async_validate()
     assert err.value.kind == "invalid_url"
+
+
+# ---------------------------------------------------------------------------
+# Already in the cart (v0.18.1)
+
+RECENT = "sensor.kroger_test_store_recently_scanned"
+EGGS_ID = "0000000000201"
+
+
+def pantry_off(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "pantry_check": "off"}
+    )
+
+
+async def scan(hass: HomeAssistant, product_id: str) -> dict[str, Any]:
+    return await call(hass, "scan_upc", product_id=product_id)
+
+
+async def order_placed(entry: MockConfigEntry) -> None:
+    from .test_order_email import CONFIRMED_TEXT, SUBJECTS
+
+    with patch(
+        "custom_components.kroger_restock.orders.OrderWatcher.async_check_order_stock"
+    ):
+        await entry.runtime_data.orders.async_process_email(
+            subject=SUBJECTS["confirmed"],
+            text=CONFIRMED_TEXT,
+            received=dt_util.utcnow(),
+            keys=["placed-1"],
+        )
+
+
+async def test_scanned_product_in_cart_is_not_added_again_and_asks(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, EGGS_ID)
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]
+    tandoor.add(2, "Eggs", 3, recipe="Quiche")
+    counts = await run_import(hass)
+    await hass.async_block_till_done()
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]  # nothing added
+    assert counts["waiting"] == 1 and counts["ordered"] == 0
+    rows = [i for i in items(connected) if i.product_id == EGGS_ID]
+    assert len(rows) == 1  # merged into the scanned row, no second row
+    row = rows[0]
+    assert row.quantity == 1
+    assert row.tandoor is None  # entries wait with the question
+    assert row.cart_duplicate["quantity"] == 1
+    assert row.cart_duplicate["food_name"] == "Eggs"
+    assert hass.states.get(DECISIONS).state == "1"
+    assert hass.states.get(DECISIONS).attributes["already_in_cart"] == 1
+    recent = hass.states.get(RECENT).attributes
+    top = recent["items"][0]
+    assert top["item_id"] == row.id
+    assert top["result"] == "already_in_cart"
+    assert top["already_in_cart"]["text"] == "Already in cart (added today by scan)"
+    assert top["already_in_cart"]["note"] == "3 · Quiche"
+    assert [r["item_id"] for r in recent["needs_fix"]] == [row.id]  # Fix walk
+    # Re-polls never add it again.
+    await run_import(hass)
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]
+    assert row.cart_duplicate["quantity"] == 1
+
+
+async def test_earlier_import_in_cart_is_not_added_again(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]
+    eggs = by_name(connected, "Eggs")
+    tandoor.add(2, "Eggs", 6, recipe="Cake")  # a new entry for the same food
+    await run_import(hass)
+    await run_import(hass)
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]
+    assert [i for i in items(connected) if i.tandoor] == [eggs]
+    assert len(eggs.tandoor["entries"]) == 1  # the new entry only waits
+    assert eggs.cart_duplicate["entries"][0]["amount"] == 6
+    assert connected.runtime_data.coordinator.cart_duplicate_text(eggs) == (
+        "Already in cart (added today by Tandoor)"
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).state == "1"
+    await call(hass, "already_in_cart_decision", item_id=eggs.id, decision="add_more")
+    assert fake_api.cart_lines == [(EGGS_ID, 1), (EGGS_ID, 1)]
+    assert [e["amount"] for e in eggs.tandoor["entries"]] == [3, 6]
+    assert eggs.tandoor["note"] == "3; 6 · Cake"
+
+
+async def test_already_in_cart_text_names_the_day_and_how(
+    hass: HomeAssistant, connected: MockConfigEntry, fake_api: FakeKrogerApi
+) -> None:
+    coordinator = connected.runtime_data.coordinator
+    item = ListItem(name="Milk", status=ItemStatus.IN_CART, source=ItemSource.CARD)
+    now = dt_util.now()
+    for days, label in (
+        (0, "today"),
+        (1, "yesterday"),
+        (3, f"{now - timedelta(days=3):%a}"),
+        (10, f"{now - timedelta(days=10):%b} {(now - timedelta(days=10)).day}"),
+    ):
+        item.cart_pushed_at = dt_util.utcnow() - timedelta(days=days)
+        assert coordinator.cart_duplicate_text(item) == (
+            f"Already in cart (added {label} by hand)"
+        )
+    # The same product by UPC counts too.
+    item.pushed_quantity, item.upc = 1, "0000000000999"
+    coordinator.data.items.append(item)
+    assert coordinator.cart_record_match(upc="0000000000999") is item
+
+
+async def test_add_more_adds_the_shortfall_and_checks_off_on_receipt(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    flour_in_grocy(grocy, have=0.5)  # short 2.5 lb -> 2 bags
+    connected.runtime_data.coordinator.data.tandoor["food_matches"] = {
+        "1": "0000000000101"
+    }
+    await scan(hass, "0000000000101")
+    entry_id = tandoor.add(1, "Flour", 12, "cups", "Bread")
+    await run_import(hass)
+    row = next(i for i in items(connected) if i.product_id == "0000000000101")
+    assert row.cart_duplicate["quantity"] == 2
+    assert fake_api.cart_lines == [("0000000000101", 1)]
+    result = await call(
+        hass, "already_in_cart_decision", item_id=row.id, decision="add_more"
+    )
+    assert result["result"] == "added" and result["added"] == 2
+    assert fake_api.cart_lines == [("0000000000101", 1), ("0000000000101", 2)]
+    assert row.quantity == 3 and row.cart_duplicate is None
+    assert [e["id"] for e in row.tandoor["entries"]] == [entry_id]
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).state == "0"
+    await connected.runtime_data.coordinator.async_mark_cart_received()
+    await hass.async_block_till_done()
+    assert tandoor.checked == [entry_id]
+
+
+async def test_add_more_with_unknown_shortfall_adds_one(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, "0000000000301")
+    tandoor.add(3, "Butter", 2, "sticks")  # sticks vs 16 oz: can't be compared
+    await run_import(hass)
+    row = next(i for i in items(connected) if i.product_id == "0000000000301")
+    assert row.cart_duplicate["quantity"] == 1
+    await call(hass, "already_in_cart_decision", item_id=row.id, decision="add_more")
+    assert fake_api.cart_lines == [("0000000000301", 1), ("0000000000301", 1)]
+
+
+async def test_skip_leaves_tandoor_unchecked(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, EGGS_ID)
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    row = next(i for i in items(connected) if i.product_id == EGGS_ID)
+    result = await call(
+        hass, "already_in_cart_decision", item_id=row.id, decision="skip"
+    )
+    assert result["result"] == "skipped"
+    assert row.cart_duplicate is None and row.tandoor is None
+    assert row.status is ItemStatus.IN_CART  # the scanned row is untouched
+    await run_import(hass)  # handled: not imported again
+    assert fake_api.cart_lines == [(EGGS_ID, 1)]
+    await hass.async_block_till_done()
+    assert hass.states.get(DECISIONS).state == "0"
+    await connected.runtime_data.coordinator.async_mark_cart_received()
+    await hass.async_block_till_done()
+    assert tandoor.checked == []
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "already_in_cart_decision", item_id=row.id, decision="skip")
+
+
+async def test_order_placed_email_resets_the_cart_record(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    coordinator = connected.runtime_data.coordinator
+    await scan(hass, EGGS_ID)
+    scanned = next(i for i in items(connected) if i.product_id == EGGS_ID)
+    assert coordinator.in_cart_record(scanned)
+    await order_placed(connected)
+    assert not coordinator.in_cart_record(scanned)  # that cart is an order now
+    tandoor.add(2, "Eggs", 3)
+    counts = await run_import(hass)
+    assert counts["ordered"] == 1
+    assert fake_api.cart_lines == [(EGGS_ID, 1), (EGGS_ID, 1)]
+    eggs = by_name(connected, "Eggs")
+    assert eggs is not scanned and eggs.cart_duplicate is None
+    assert scanned.cart_duplicate is None
+    # The new cart has its own record again.
+    tandoor.add(2, "Eggs", 2)
+    await run_import(hass)
+    assert fake_api.cart_lines == [(EGGS_ID, 1), (EGGS_ID, 1)]
+    assert eggs.cart_duplicate is not None
+
+
+async def test_add_more_after_the_order_was_placed_starts_a_new_row(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, EGGS_ID)
+    tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    row = next(i for i in items(connected) if i.product_id == EGGS_ID)
+    await order_placed(connected)
+    assert row.cart_duplicate is not None  # still waits for a decision
+    result = await call(
+        hass, "already_in_cart_decision", item_id=row.id, decision="add_more"
+    )
+    assert result["item_id"] != row.id
+    new = by_name(connected, "Eggs")
+    assert new.status is ItemStatus.IN_CART and new.quantity == 1
+    assert row.quantity == 1 and row.tandoor is None
+    assert fake_api.cart_lines == [(EGGS_ID, 1), (EGGS_ID, 1)]
+
+
+async def test_automatic_mode_still_asks(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    grocy: FakeGrocy,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    coordinator = connected.runtime_data.coordinator
+    coordinator.data.purchase_tally = {
+        "0000000000102": {"count": 3, "first": "2026-06-01", "last": "2026-10-12"}
+    }
+    hass.config_entries.async_update_entry(
+        connected, options={**connected.options, "pantry_check": "auto"}
+    )
+    grocy.product(10, "Flour", stock_qu=1)  # empty pantry
+    await scan(hass, "0000000000102")
+    tandoor.add(1, "Flour", 2, "lb")
+    await run_import(hass)
+    assert fake_api.cart_lines == [("0000000000102", 1)]
+    row = next(i for i in items(connected) if i.product_id == "0000000000102")
+    assert row.cart_duplicate is not None
+    assert len([i for i in items(connected) if i.product_id == "0000000000102"]) == 1
+
+
+async def test_tandoor_item_merges_into_a_waiting_scanned_row(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    fake_api.set_stock(EGGS_ID, "TEMPORARILY_OUT_OF_STOCK")
+    await scan(hass, EGGS_ID)
+    scanned = next(i for i in items(connected) if i.product_id == EGGS_ID)
+    assert scanned.status is ItemStatus.WAITING
+    entry_id = tandoor.add(2, "Eggs", 3)
+    await run_import(hass)
+    rows = [i for i in items(connected) if i.product_id == EGGS_ID]
+    assert rows == [scanned]  # one row
+    assert scanned.quantity == 2
+    assert scanned.cart_duplicate is None  # not in the cart: no question
+    assert [e["id"] for e in scanned.tandoor["entries"]] == [entry_id]
+    assert fake_api.cart_lines == []
+
+
+async def test_choosing_a_product_already_in_the_cart_asks(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    kroger_products(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, "0000000000101")
+    tandoor.add(1, "Flour", 1, "lb")
+    await run_import(hass)
+    flour = by_name(connected, "Flour")
+    assert flour.status is ItemStatus.NEEDS_REVIEW
+    result = await call(
+        hass, "resolve_item", item_id=flour.id, product_id="0000000000101"
+    )
+    assert result["result"] == "already_in_cart"
+    assert result["message"] == "Already in cart (added today by scan)"
+    assert fake_api.cart_lines == [("0000000000101", 1)]
+    assert all(i.id != flour.id for i in items(connected))
+    row = next(i for i in items(connected) if i.product_id == "0000000000101")
+    assert row.cart_duplicate["food_name"] == "Flour"

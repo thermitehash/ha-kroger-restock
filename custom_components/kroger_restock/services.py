@@ -17,6 +17,7 @@ import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 
 from .const import (
+    ALREADY_IN_CART_DECISIONS,
     ATTR_ACTION,
     ATTR_ALREADY_IN_CART,
     ATTR_CONFIG_ENTRY_ID,
@@ -41,6 +42,7 @@ from .const import (
     PRINT_TARGETS,
     RECEIVED_LOG_DAYS,
     SERVICE_ADD_ITEM,
+    SERVICE_ALREADY_IN_CART,
     SERVICE_CART_CHECK,
     SERVICE_CHECK_CART_ITEM,
     SERVICE_CHECK_STOCK,
@@ -143,6 +145,13 @@ PANTRY_DECISION_SCHEMA = vol.Schema(
         **_ENTRY,
         vol.Required(ATTR_ITEM_ID): cv.string,
         vol.Required(ATTR_DECISION): vol.In(PANTRY_DECISIONS),
+    }
+)
+ALREADY_IN_CART_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ITEM_ID): cv.string,
+        vol.Required(ATTR_DECISION): vol.In(ALREADY_IN_CART_DECISIONS),
     }
 )
 SEARCH_PANTRY_SCHEMA = vol.Schema({**_ENTRY, vol.Required(ATTR_QUERY): cv.string})
@@ -345,6 +354,13 @@ async def _pantry_decision(call: ServiceCall) -> ServiceResponse:
     return _maybe(call, result)
 
 
+async def _already_in_cart(call: ServiceCall) -> ServiceResponse:
+    result = await _coordinator(call).async_already_in_cart(
+        call.data[ATTR_ITEM_ID], call.data[ATTR_DECISION]
+    )
+    return _maybe(call, result)
+
+
 async def _search_pantry(call: ServiceCall) -> ServiceResponse:
     return await _tandoor(call).async_search_pantry(call.data[ATTR_QUERY])
 
@@ -377,6 +393,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         (SERVICE_IMPORT_TANDOOR, _import_tandoor, SYNC_SCHEMA),
         (SERVICE_LINK_PANTRY, _link_pantry, LINK_PANTRY_SCHEMA),
         (SERVICE_PANTRY_DECISION, _pantry_decision, PANTRY_DECISION_SCHEMA),
+        (SERVICE_ALREADY_IN_CART, _already_in_cart, ALREADY_IN_CART_SCHEMA),
         (SERVICE_FORGET_HISTORY, _forget_history, SYNC_SCHEMA),
         (SERVICE_MARK_CART_RECEIVED, _mark_cart_received, MARK_RECEIVED_SCHEMA),
     ):

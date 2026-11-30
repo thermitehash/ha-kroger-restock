@@ -7,7 +7,7 @@ import type { RestockCameraScanner } from "./camera";
 import "./fix-dialog";
 import type { Candidate, RestockFixDialog } from "./fix-dialog";
 import "./pantry-dialog";
-import { decisionLine, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
+import { decisionLine, type AlreadyInCart, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
 import { NativeScanner, externalBus, nativeScannerAvailable } from "./native-scanner";
 import {
   classifyInput,
@@ -56,6 +56,8 @@ export interface RecentItem {
     checked?: string | null;
     food?: string | null;
   } | null;
+  /** Kroger Restock already put this in the cart; a Tandoor need waits. */
+  already_in_cart?: AlreadyInCart | null;
 }
 
 const PANTRY_MODES: Record<string, PantryMode> = { link_pantry: "link", check_pantry: "check" };
@@ -373,7 +375,7 @@ export class KrogerRestockCard extends LitElement {
     document.querySelector("kroger-restock-pantry")?.remove();
     const dialog = document.createElement("kroger-restock-pantry") as RestockPantryDialog;
     dialog.item = item;
-    dialog.mode = PANTRY_MODES[item.status] ?? "check";
+    dialog.mode = item.already_in_cart ? "cart" : (PANTRY_MODES[item.status] ?? "check");
     dialog.progress = progress;
     dialog.callService = (service, data) => this.callService(service, data);
     dialog.onDone = (response) => this.show(decisionLine(response, item.name));
@@ -383,7 +385,9 @@ export class KrogerRestockCard extends LitElement {
 
   /** The right pop-up for an item that needs a decision. */
   openDecision(item: RecentItem, progress?: { index: number; total: number }) {
-    return item.status in PANTRY_MODES ? this.openPantry(item, progress) : this.openFix(item, progress);
+    return item.already_in_cart || item.status in PANTRY_MODES
+      ? this.openPantry(item, progress)
+      : this.openFix(item, progress);
   }
 
   /** "Have it" / "Order anyway" on an item the pantry already covers. */
@@ -392,6 +396,21 @@ export class KrogerRestockCard extends LitElement {
       this._busy = true;
       try {
         this.show(decisionLine(await this.callService("pantry_decision", { item_id: item.item_id, decision }), item.name));
+      } catch (err) {
+        this.showError(err);
+      } finally {
+        this._busy = false;
+      }
+    });
+  }
+
+  /** "Add more" / "Skip" on a Tandoor item that's already in the cart. */
+  async alreadyInCart(item: RecentItem, decision: "add_more" | "skip"): Promise<void> {
+    await this.enqueue(async () => {
+      this._busy = true;
+      try {
+        const response = await this.callService("already_in_cart_decision", { item_id: item.item_id, decision });
+        this.show(decisionLine(response, item.name));
       } catch (err) {
         this.showError(err);
       } finally {
@@ -415,7 +434,7 @@ export class KrogerRestockCard extends LitElement {
       if (id === undefined) return;
       index += 1;
       const item = current.get(id)!;
-      if (item.status in PANTRY_MODES) {
+      if (item.already_in_cart || item.status in PANTRY_MODES) {
         const dialog = this.openPantry(item, { index, total });
         dialog.onDone = (response) => {
           this.show(decisionLine(response, item.name));
@@ -553,6 +572,7 @@ export class KrogerRestockCard extends LitElement {
     const actions = this._config.show_actions;
     const review = item.status === "needs_review" || item.status === "unmatched";
     const t = item.tandoor;
+    const incart = item.already_in_cart;
     const pantryAction = item.status === "link_pantry" ? "Link" : item.status === "check_pantry" ? "Check" : "";
     const confirming = this._confirmRemove === item.item_id;
     const name = [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
@@ -570,6 +590,23 @@ export class KrogerRestockCard extends LitElement {
               <span class="chip">Tandoor</span>${t.note ? html`<span class="note">${t.note}</span>` : nothing}${t.checked
                 ? html`<span class="checked">${t.checked}</span>`
                 : nothing}
+            </div>`
+          : nothing}
+        ${incart
+          ? html`<div class="incart">
+              <span class="chip">Tandoor</span><span class="incart-text">${incart.text}</span>${incart.note
+                ? html`<span class="note">${incart.note}</span>`
+                : nothing}
+            </div>`
+          : nothing}
+        ${actions && incart
+          ? html`<div class="inline-actions">
+              <button class="text" @click=${() => this.alreadyInCart(item, "add_more")} ?disabled=${this._busy}>
+                Add more
+              </button>
+              <button class="text" @click=${() => this.alreadyInCart(item, "skip")} ?disabled=${this._busy}>
+                Skip
+              </button>
             </div>`
           : nothing}
         ${actions && item.status === "in_pantry"
@@ -787,6 +824,25 @@ export class KrogerRestockCard extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .incart {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 13px;
+      color: var(--warning-color, #ffa600);
+    }
+    .incart .chip {
+      font-size: 11px;
+      padding: 0 6px;
+      border-radius: 8px;
+      background: var(--secondary-background-color, #f5f5f5);
+      color: var(--secondary-text-color);
+    }
+    .incart .note {
+      color: var(--secondary-text-color);
     }
     .tandoor {
       display: flex;

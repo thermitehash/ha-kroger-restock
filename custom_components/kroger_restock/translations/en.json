@@ -179,7 +179,7 @@
       },
       "tandoor": {
         "title": "Tandoor recipes",
-        "description": "Import your Tandoor shopping list (one-way). Unchecked entries are combined per food, checked against your pantry (if Grocy is connected), and only what's missing goes onto the grocery list and the Kroger cart.\n\nAddress of the Tandoor app, as Home Assistant reaches it, for example {example}. API token: in Tandoor, Settings → API → create a token with read and write scope (write is used only to check entries off). Leave the address empty to disconnect. Token saved: {token_saved} (leave the token field empty to keep it).",
+        "description": "Import your Tandoor shopping list (one-way). Unchecked entries are combined per food, checked against your pantry (if Grocy is connected), and only what's missing goes onto the grocery list and the Kroger cart.\n\nAlready in the cart: anything Kroger Restock itself added to the cart since your last order (from a scan or an earlier import) isn't added again; the item asks you instead (Add more / Skip). Items added directly in the Kroger app or website can't be seen, so they may be added again.\n\nAddress of the Tandoor app, as Home Assistant reaches it, for example {example}. API token: in Tandoor, Settings → API → create a token with read and write scope (write is used only to check entries off). Leave the address empty to disconnect. Token saved: {token_saved} (leave the token field empty to keep it).",
         "data": {
           "tandoor_url": "Tandoor address",
           "tandoor_token": "API token",
@@ -404,6 +404,9 @@
     },
     "invalid_decision": {
       "message": "Unknown decision."
+    },
+    "not_already_in_cart": {
+      "message": "That item isn't waiting on an \"already in cart\" decision."
     },
     "grocy_unavailable": {
       "message": "Grocy didn't answer ({error})."
@@ -744,6 +747,24 @@
         "decision": {
           "name": "Decision",
           "description": "order, skip or have_it."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Kroger Restock entry to use. Only needed if you have more than one."
+        }
+      }
+    },
+    "already_in_cart_decision": {
+      "name": "Already in cart decision",
+      "description": "Add more or skip for a Tandoor item that Kroger Restock had already added to the cart since the last order. Add more adds the computed shortfall (1 if unknown); skip marks it handled and leaves the Tandoor entries unchecked.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "The list item that shows \"Already in cart\"."
+        },
+        "decision": {
+          "name": "Decision",
+          "description": "add_more or skip."
         },
         "config_entry_id": {
           "name": "Config entry",

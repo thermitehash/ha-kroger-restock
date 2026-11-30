@@ -293,6 +293,24 @@ pantry_decision:
         config_entry:
           integration: kroger_restock
 
+already_in_cart_decision:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+    decision:
+      required: true
+      selector:
+        select:
+          options:
+            - add_more
+            - skip
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kroger_restock
+
 search_pantry:
   fields:
     query:

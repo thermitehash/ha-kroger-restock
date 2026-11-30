@@ -46,6 +46,7 @@ from .barcode import (
     plu_search_term,
 )
 from .const import (
+    CART_STATUSES,
     CHECK_CART_CONFIRM,
     CHECK_CART_PUSH,
     CHECK_CART_REMOVE,
@@ -60,6 +61,7 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_ORDER_DAYS,
     CONF_STOCK_CHECK_HOURS,
+    DECISION_SKIP,
     DEFAULT_DEBOUNCE_SECONDS,
     DEFAULT_GIVE_UP_DAYS,
     DEFAULT_LEAD_TIME_DAYS,
@@ -546,6 +548,214 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         count, how = packages_for_kroger_size(decision, product.size)
         item.quantity = count
         order["sized"] = how
+
+    # ------------------------------------------------------------------
+    # The cart record: what Kroger Restock put in the cart since the last order
+
+    def cart_cutoff(self) -> datetime | None:
+        """When the last order was placed (its order-confirmed email); None = never.
+
+        The Kroger cart can't be read, so "in the cart" means what Kroger
+        Restock sent there after this moment.
+        """
+        placed = [o.placed_at for o in self.data.orders if o.placed_at]
+        return max(placed) if placed else None
+
+    def in_cart_record(self, item: ListItem) -> bool:
+        """Return True if Kroger Restock put this item in the current cart."""
+        if item.status not in CART_STATUSES:
+            return False
+        if item.pushed_quantity + item.pending_push <= 0:
+            return False
+        cutoff = self.cart_cutoff()
+        return cutoff is None or (item.cart_pushed_at or item.added_at) > cutoff
+
+    def cart_record_match(
+        self,
+        *,
+        product_id: str | None = None,
+        upc: str | None = None,
+        food_id: int | None = None,
+        exclude: ListItem | None = None,
+    ) -> ListItem | None:
+        """Return the current-cart item for this Kroger product or Tandoor food."""
+        food_product = None
+        if food_id is not None:
+            food_product = (self.data.tandoor.get("food_matches") or {}).get(
+                str(food_id)
+            )
+        for item in self.data.items:
+            if item is exclude or not self.in_cart_record(item):
+                continue
+            if product_id and item.product_id == product_id:
+                return item
+            if upc and item.upc == upc:
+                return item
+            if food_id is not None and (
+                (item.tandoor and item.tandoor.get("food_id") == food_id)
+                or (food_product and item.product_id == food_product)
+            ):
+                return item
+        return None
+
+    def unordered_row_for(
+        self, product_id: str, exclude: ListItem | None = None
+    ) -> ListItem | None:
+        """Return a waiting row for this product (not sent to the cart yet)."""
+        for item in self.data.items:
+            if (
+                item is not exclude
+                and item.product_id == product_id
+                and item.status in (ItemStatus.WAITING, ItemStatus.HELD)
+            ):
+                return item
+        return None
+
+    def cart_duplicate_text(self, item: ListItem) -> str:
+        """'Already in cart (added Mon by scan)'."""
+        when = dt_util.as_local(item.cart_pushed_at or item.added_at)
+        today = dt_util.now().date()
+        if when.date() == today:
+            day = "today"
+        elif when.date() == today - timedelta(days=1):
+            day = "yesterday"
+        elif today - when.date() < timedelta(days=7):
+            day = f"{when:%a}"
+        else:
+            day = f"{when:%b} {when.day}"
+        if item.source == ItemSource.TANDOOR:
+            how = "Tandoor"
+        elif item.source in (ItemSource.SCAN, ItemSource.ESPHOME, ItemSource.SHORTCUT):
+            how = "scan"
+        else:
+            how = "hand"
+        return f"Already in cart (added {day} by {how})"
+
+    @staticmethod
+    def _attach_tandoor(target: ListItem, part: dict[str, Any]) -> None:
+        """Add a Tandoor item's entries to another row (checked off on receipt)."""
+        entries = list(part.get("entries") or [])
+        note = part.get("note")
+        if target.tandoor:
+            target.tandoor["entries"] = [*target.tandoor.get("entries", []), *entries]
+            if note:
+                old = target.tandoor.get("note")
+                target.tandoor["note"] = f"{old}; {note}" if old else note
+            return
+        target.tandoor = {
+            "food_id": part.get("food_id"),
+            "food_name": part.get("food_name"),
+            "entries": entries,
+            "note": note,
+        }
+
+    def _point_entries(self, entries: list[dict[str, Any]], item: ListItem) -> None:
+        known = self.data.tandoor.setdefault("entries", {})
+        for entry in entries:
+            known[str(entry["id"])] = item.id
+
+    def park_cart_duplicate(
+        self, item: ListItem, existing: ListItem, quantity: int
+    ) -> None:
+        """Don't add a Tandoor item that's already in the cart; ask on that row.
+
+        The Tandoor item merges into ``existing`` as a pending question (Add
+        more / Skip); its entries stay recorded, so re-polls never add it.
+        Call with the lock held.
+        """
+        if item in self.data.items:
+            self.data.items.remove(item)
+        tandoor = item.tandoor or {}
+        pending = existing.cart_duplicate or {"quantity": 0, "entries": []}
+        entries = list(tandoor.get("entries") or [])
+        note = tandoor.get("note")
+        pending["quantity"] = int(pending.get("quantity") or 0) + max(1, quantity)
+        pending["entries"] = [*pending.get("entries", []), *entries]
+        pending["food_id"] = tandoor.get("food_id")
+        pending["food_name"] = tandoor.get("food_name")
+        if note:
+            pending["note"] = (
+                f"{pending['note']}; {note}" if pending.get("note") else note
+            )
+        pending["at"] = dt_util.utcnow().isoformat()
+        existing.cart_duplicate = pending
+        self._point_entries(entries, existing)
+        self.remember_item(existing, "already_in_cart", ItemSource.TANDOOR)
+
+    async def merge_into_row(self, item: ListItem, target: ListItem) -> None:
+        """Fold a Tandoor item into a row for the same product (not in the cart).
+
+        Call with the lock held.
+        """
+        if item in self.data.items:
+            self.data.items.remove(item)
+        tandoor = item.tandoor or {}
+        self._attach_tandoor(target, tandoor)
+        self._point_entries(list(tandoor.get("entries") or []), target)
+        outcome = await self._bump_duplicate(target, item.quantity)
+        self._remember(outcome, ItemSource.TANDOOR)
+
+    async def async_already_in_cart(
+        self, item_id: str, decision: str
+    ) -> dict[str, Any]:
+        """Add more / Skip for a Tandoor item that was already in the cart."""
+        async with self._lock:
+            item = self.get_item(item_id)
+            pending = item.cart_duplicate
+            if not pending:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_already_in_cart",
+                )
+            result: dict[str, Any] = {"item_id": item.id, "name": item.name}
+            if decision == DECISION_SKIP:
+                # Handled: entries stay recorded (not re-imported) and are
+                # never checked off in Tandoor.
+                item.cart_duplicate = None
+                self._changed()
+                return {**result, "result": "skipped"}
+            quantity = max(1, int(pending.get("quantity") or 1))
+            if self.in_cart_record(item):
+                item.cart_duplicate = None
+                self._attach_tandoor(item, pending)
+                outcome = await self._bump_duplicate(item, quantity)
+                target = item
+            else:
+                # That cart has been ordered since: a new row for the new cart.
+                product = (
+                    await self._get_product(item.product_id)
+                    if item.product_id
+                    else None
+                )
+                item.cart_duplicate = None
+                target = ListItem(
+                    name=item.name,
+                    status=ItemStatus.UNMATCHED,
+                    source=ItemSource.TANDOOR,
+                    quantity=quantity,
+                )
+                self._attach_tandoor(target, pending)
+                self.data.items.append(target)
+                if product is None:
+                    outcome = ProcessOutcome(ScanResult.UNMATCHED, target)
+                else:
+                    self._apply_product(target, product)
+                    outcome = await self._settle(target, product)
+                self._point_entries(list(pending.get("entries") or []), target)
+            self._remember(outcome, ItemSource.TANDOOR)
+            self._changed()
+        result.update(
+            {
+                "result": "added",
+                "item_id": target.id,
+                "added": quantity,
+                "quantity": target.quantity,
+                "status": str(target.status),
+            }
+        )
+        if outcome.error:
+            result["error"] = outcome.error
+        return result
 
     def recent_received(self, days: int = RECEIVED_LOG_DAYS) -> dict[str, Any]:
         """Received items of the last ``days`` days, newest first."""
@@ -1507,6 +1717,22 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 matches[str(item.tandoor["food_id"])] = product.product_id
                 self.size_tandoor_item(item, product)
             record = already_in_cart or item.already_in_cart
+            if item.tandoor and not record:
+                duplicate = self.cart_record_match(
+                    product_id=product.product_id, upc=product.upc, exclude=item
+                )
+                if duplicate is not None:
+                    # Already in the cart: don't add, ask on that row.
+                    self.park_cart_duplicate(item, duplicate, item.quantity)
+                    self._changed()
+                    return {
+                        "result": "already_in_cart",
+                        "item_id": duplicate.id,
+                        "status": str(duplicate.status),
+                        "name": duplicate.name,
+                        "quantity": duplicate.quantity,
+                        "message": self.cart_duplicate_text(duplicate),
+                    }
             existing = self._find_active(product_id=product.product_id)
             if existing is not None and existing is not item:
                 self.data.items.remove(item)

@@ -77,6 +77,10 @@ class ListItem:
     # Imported from Tandoor: {food_id, food_name, entries: [{id, amount, unit,
     # recipe}], grocy_product_id, pantry: {state, text, checked_at, ...}}.
     tandoor: dict[str, Any] | None = None
+    # A Tandoor need for this item that arrived while it was already in the
+    # cart (added since the last order); waits for Add more / Skip:
+    # {quantity, entries, food_id, food_name, note, at}.
+    cart_duplicate: dict[str, Any] | None = None
 
     @property
     def active(self) -> bool:

@@ -224,3 +224,51 @@ describe("Choose product with a recommendation", () => {
     expect(dialog.shadowRoot!.querySelector(".badge")).toBeNull();
   });
 });
+
+describe("Already in cart", () => {
+  const incart = {
+    text: "Already in cart (added Mon by scan)",
+    quantity: 2,
+    food: "Flour",
+    note: "12 cups · Bread",
+  };
+  const dupRow = () => row({ item_id: "d", status: "in_cart", status_text: "In cart", tandoor: null, already_in_cart: incart });
+
+  it("the row says so and offers Add more and Skip", async () => {
+    const { hass, sent } = makeHass([dupRow()], {
+      already_in_cart_decision: { result: "added", added: 2, name: "Flour" },
+    });
+    const card = await mount(hass);
+    expect($(card, ".incart-text")?.textContent).toBe("Already in cart (added Mon by scan)");
+    expect($(card, ".incart .note")?.textContent).toBe("12 cups · Bread");
+    button(card, "Add more")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ service: "already_in_cart_decision", service_data: { item_id: "d", decision: "add_more" } });
+    await vi.waitFor(() => expect($(card, ".line")?.textContent).toBe("Added 2 more: Flour"));
+    button(card, "Skip")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].service_data.decision).toBe("skip");
+  });
+
+  it("is part of the Fix walk-through, with Add more / Skip in the pop-up", async () => {
+    const { hass, sent } = makeHass([dupRow()], { already_in_cart_decision: { result: "skipped" } }, { needs_fix: [dupRow()] });
+    const card = await mount(hass);
+    ($(card, "button.fixall") as HTMLButtonElement).click();
+    const dialog = document.querySelector("kroger-restock-pantry") as RestockPantryDialog;
+    expect(dialog.mode).toBe("cart");
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector("h2")?.textContent).toContain("Already in cart");
+    expect(dialog.shadowRoot!.querySelector(".pantry")?.textContent).toContain("added Mon by scan");
+    expect(button(dialog, "Add 2 more")).toBeDefined();
+    button(dialog, "Skip")!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ service: "already_in_cart_decision", service_data: { item_id: "d", decision: "skip" } });
+  });
+
+  it("a product pick that's already in the cart says so", async () => {
+    const { resultLine } = await import("../src/text");
+    expect(resultLine({ result: "already_in_cart", name: "Flour", message: "Already in cart (added Mon by scan)" }).text).toBe(
+      "↺ Already in cart (added Mon by scan): Flour (Add more or Skip)",
+    );
+  });
+});
