@@ -24,6 +24,7 @@ from .coordinator import KrogerRestockCoordinator
 from .entity import KrogerRestockEntity
 from .order_email import OrderStatus
 from .orders import current_order
+from .pantry import fmt_amount
 from .store import ListItem
 from .tandoor_sync import food_search, pantry_checked_label
 from .todo import item_summary, status_line
@@ -204,6 +205,8 @@ class KrogerRecentSensor(KrogerRestockEntity, SensorEntity):
         push_date = coordinator.next_push_date()
         items = []
         for entry, item in coordinator.recent_items():
+            if item.group:
+                continue  # shown under its ingredient's row
             row = _card_row(item, push_date, coordinator)
             added = int(entry.get("added") or 0)
             row.update(
@@ -274,8 +277,13 @@ def _card_row(
         "aisle": item.aisle_label,
         "image_url": item.image_url,
         # Possible matches for the card's Fix pop-up.
-        "candidates": list(item.candidates) if item.status in FIX_STATUSES else [],
-        "tandoor": _tandoor_row(item),
+        "candidates": coordinator.with_package(item, list(item.candidates))
+        if item.status in FIX_STATUSES
+        else [],
+        "tandoor": _tandoor_row(item, coordinator),
+        # Several products picked for one ingredient: one cart line each,
+        # listed under the ingredient's row (this row's product first).
+        "lines": _lines(item, coordinator),
         "already_in_cart": _already_in_cart_row(item, coordinator),
     }
 
@@ -295,7 +303,27 @@ def _already_in_cart_row(
     }
 
 
-def _tandoor_row(item: ListItem) -> dict[str, object] | None:
+def _lines(
+    item: ListItem, coordinator: KrogerRestockCoordinator
+) -> list[dict[str, object]] | None:
+    others = coordinator.group_lines(item)
+    if not others:
+        return None
+    return [
+        {
+            "item_id": i.id,
+            "name": i.name,
+            "size": i.size,
+            "quantity": i.quantity,
+            "status": str(i.status),
+        }
+        for i in (item, *others)
+    ]
+
+
+def _tandoor_row(
+    item: ListItem, coordinator: KrogerRestockCoordinator
+) -> dict[str, object] | None:
     """Describe an item imported from Tandoor, for the card."""
     if not item.tandoor:
         return None
@@ -318,7 +346,22 @@ def _tandoor_row(item: ListItem) -> dict[str, object] | None:
         # gallon = 8 cups → order 1"); comparable False: 1 is a suggestion.
         "order": order.get("line") if item.pushed_quantity == 0 else None,
         "order_comparable": order.get("comparable", True),
+        # What the picker's running total compares against.
+        "need": _need(item, coordinator),
+        # The remembered combination of products, scaled to today's need.
+        "usual": coordinator.usual_picks(item)
+        if item.status in (ItemStatus.NEEDS_REVIEW, ItemStatus.CONFIRM_QUANTITY)
+        else None,
     }
+
+
+def _need(
+    item: ListItem, coordinator: KrogerRestockCoordinator
+) -> dict[str, object] | None:
+    need = coordinator.item_need(item)
+    if need is None:
+        return None
+    return {"amount": need[0], "unit": need[1], "text": fmt_amount(*need)}
 
 
 class KrogerUntrackedSensor(KrogerRestockEntity, SensorEntity):

@@ -105,6 +105,8 @@ describe("Fix button", () => {
     expect(inDialog("button.skip")).not.toBeNull();
 
     (dialog().shadowRoot.querySelectorAll("button.match")[1] as HTMLElement).click();
+    await dialog().updateComplete;
+    inDialog("button.use")!.click();
     await vi.waitFor(() => expect(inDialog(".progress")?.textContent).toBe("2 of 3"));
     expect(sent[0]).toMatchObject({ service: "resolve_item", service_data: { item_id: "a", product_id: "a-p1" } });
     expect(inDialog(".for")?.textContent).toContain("bread");

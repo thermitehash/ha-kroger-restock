@@ -205,7 +205,7 @@ describe("Choose product with a recommendation", () => {
     expect(rows[0].querySelector(".reason")?.textContent).toBe("Bought 4× · last Oct 12");
     expect(rows[2].classList.contains("unavailable")).toBe(true);
     const use = dialog.shadowRoot!.querySelector("button.use") as HTMLElement;
-    expect(use.textContent!.trim()).toBe("Use Gold Medal Flour");
+    expect(use.textContent!.trim()).toBe("Add Gold Medal Flour to cart");
     use.click();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].service_data).toMatchObject({ item_id: "t1", product_id: "102" });
@@ -220,7 +220,9 @@ describe("Choose product with a recommendation", () => {
     button(card, "Choose")!.click();
     const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
     await dialog.updateComplete;
-    expect(dialog.shadowRoot!.querySelector("button.use")).toBeNull();
+    const use = dialog.shadowRoot!.querySelector("button.use") as HTMLButtonElement;
+    expect(use.disabled).toBe(true);
+    expect(use.textContent!.trim()).toBe("Pick a product");
     expect(dialog.shadowRoot!.querySelector(".badge")).toBeNull();
   });
 });
@@ -398,12 +400,106 @@ describe("v0.18.2 how much to order", () => {
     const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
     await dialog.updateComplete;
     expect(dialog.shadowRoot!.querySelector(".qty-line")?.textContent).toBe("Need 6 lb (Bread)");
-    (dialog.shadowRoot!.querySelector('button[aria-label="One more"]') as HTMLElement).click();
-    (dialog.shadowRoot!.querySelector('button[aria-label="One more"]') as HTMLElement).click();
+    const more = dialog.shadowRoot!.querySelector('button[aria-label="One more Gold Medal Flour"]') as HTMLElement;
+    more.click();
+    more.click();
+    more.click();
     await dialog.updateComplete;
-    expect(dialog.shadowRoot!.querySelector(".qty-value")?.textContent).toBe("3");
-    await dialog.pick(candidates[0] as any);
+    expect(dialog.shadowRoot!.querySelector(".match-row .qty-value")?.textContent).toBe("3");
+    (dialog.shadowRoot!.querySelector("button.use") as HTMLElement).click();
+    await vi.waitFor(() => expect(sent.some((m) => m.service === "resolve_item")).toBe(true));
     const resolve = sent.find((m) => m.service === "resolve_item");
     expect(resolve.service_data).toMatchObject({ product_id: "102", quantity: 3 });
+  });
+});
+
+describe("v0.18.2 picker: quantities and several products", () => {
+  const half = { product_id: "601", name: "Kroger 2% Milk", size: "Half Gallon", per_package: 8, in_stock: true, price: 2.99, aisle: null, image_url: null };
+  const quart = { product_id: "602", name: "Kroger 2% Milk Quart", size: "1 qt", per_package: 4, in_stock: true, price: 1.79, aisle: null, image_url: null };
+  const need = { amount: 10, unit: "cups", text: "10 cups" };
+
+  it("running total: green when covered, amber when short, plain when units can't be compared", async () => {
+    const { selectionLine } = await import("../src/fix-dialog");
+    expect(selectionLine([{ candidate: half, quantity: 1 }, { candidate: quart, quantity: 1 }] as any, need)).toEqual({
+      text: "Selected 1 × Half Gallon + 1 × 1 qt = 12 cups · need 10",
+      tone: "ok",
+    });
+    expect(selectionLine([{ candidate: half, quantity: 1 }] as any, need)?.tone).toBe("short");
+    expect(selectionLine([{ candidate: { ...half, per_package: null }, quantity: 1 }] as any, need)).toEqual({
+      text: "Selected 1 × Half Gallon",
+      tone: "plain",
+    });
+    expect(selectionLine([], need)).toBeNull();
+  });
+
+  it("choosing doesn't close; two sizes go to the cart with one Add to cart", async () => {
+    const { hass, sent } = makeHass([row({ status: "needs_review", candidates: [half, quart], tandoor: { need, order: "Need 10 cups (Soup)" } })], {
+      choose_products: { result: "chosen", name: "Milk", lines: [{ result: "in_cart" }, { result: "in_cart" }] },
+    });
+    const card = await mount(hass);
+    button(card, "Choose")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    const rows = [...dialog.shadowRoot!.querySelectorAll("button.match")] as HTMLElement[];
+    rows[0].click();
+    rows[1].click();
+    await dialog.updateComplete;
+    expect(document.querySelector("kroger-restock-fix")).not.toBeNull();
+    const total = dialog.shadowRoot!.querySelector(".total")!;
+    expect(total.textContent).toBe("Selected 1 × Half Gallon + 1 × 1 qt = 12 cups · need 10");
+    expect(total.classList.contains("ok")).toBe(true);
+    (dialog.shadowRoot!.querySelector('button[aria-label="One more Kroger 2% Milk Quart"]') as HTMLElement).click();
+    await dialog.updateComplete;
+    const use = dialog.shadowRoot!.querySelector("button.use") as HTMLElement;
+    expect(use.textContent!.trim()).toBe("Add 3 to cart");
+    use.click();
+    await vi.waitFor(() => expect(sent.some((m) => m.service === "choose_products")).toBe(true));
+    const call = sent.find((m) => m.service === "choose_products");
+    expect(call.service_data.picks).toEqual([
+      { product_id: "601", quantity: 1 },
+      { product_id: "602", quantity: 2 },
+    ]);
+    await vi.waitFor(() => expect($(card, ".line")?.textContent).toBe("✓ In cart: Milk — 2 products"));
+  });
+
+  it("opens prefilled with Your usual", async () => {
+    const usual = { text: "Your usual: 1 × Kroger 2% Milk (Half Gallon)", picks: [{ ...half, quantity: 1 }] };
+    const card = await mount(makeHass([row({ status: "needs_review", candidates: [quart], tandoor: { need, usual } })]).hass);
+    button(card, "Choose")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    expect(dialog.shadowRoot!.querySelector(".usual")?.textContent).toBe(usual.text);
+    expect(dialog.picks).toEqual({ "601": 1 });
+    expect(dialog.shadowRoot!.querySelector(".total")?.classList.contains("short")).toBe(true);
+  });
+
+  it("a scanned item takes one product (choosing another replaces it)", async () => {
+    const card = await mount(makeHass([row({ status: "needs_review", tandoor: null, candidates: [half, quart] })]).hass);
+    button(card, "Fix")!.click();
+    const dialog = document.querySelector("kroger-restock-fix") as RestockFixDialog;
+    await dialog.updateComplete;
+    const rows = [...dialog.shadowRoot!.querySelectorAll("button.match")] as HTMLElement[];
+    rows[0].click();
+    rows[1].click();
+    await dialog.updateComplete;
+    expect(dialog.picks).toEqual({ "602": 1 });
+  });
+
+  it("an ingredient with several products lists its lines under one row", async () => {
+    const card = await mount(
+      makeHass([
+        row({
+          status: "in_cart",
+          tandoor: { search: "Milk", food: "Milk" },
+          lines: [
+            { item_id: "a", name: "Kroger 2% Milk", size: "Half Gallon", quantity: 1, status: "in_cart" },
+            { item_id: "b", name: "Kroger 2% Milk Quart", size: "1 qt", quantity: 2, status: "in_cart" },
+          ],
+        }),
+      ]).hass,
+    );
+    expect($(card, ".name span")?.textContent).toBe("Milk");
+    const lines = $$(card, "ul.lines li").map((li) => li.textContent!.replace(/\s+/g, " ").trim());
+    expect(lines).toEqual(["Kroger 2% Milk Half Gallon ×1", "Kroger 2% Milk Quart 1 qt ×2"]);
   });
 });

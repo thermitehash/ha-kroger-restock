@@ -4,6 +4,27 @@ Decisions made while building, each with a one-line reason. Newest first.
 
 ## v0.18.2: unlinked foods don't block the import
 
+- **Each picked product is its own list item** (cart line), with `group`
+  pointing at the ingredient's row: cart pushes, the cart record ("already in
+  cart"), the purchase and cart tallies, stock checks and order
+  reconciliation all keep working per line, unchanged. The ingredient row is
+  the first product's line and keeps the Tandoor entries (checked off when
+  it's received).
+- **A product of a combination that's already in the cart** becomes an
+  "Already in cart" question on that row (per line); the other products go
+  to the cart. If every product is already there, the ingredient itself
+  waits as the question.
+- **A remembered combination opens the picker next time** ("Your usual",
+  prefilled) rather than ordering by itself: the request said "next time
+  the picker opens prefilled". A single remembered product still orders by
+  itself, as before. Scaling: each product's quantity × new need ÷ old need,
+  rounded up, when the need is in the same unit; otherwise as remembered.
+- **A single pick with untouched quantities lets the server size it** from
+  the package (0.18.2 order line); a quantity you set is sent and kept.
+- **The running total uses one package in the need's unit**, computed on
+  Home Assistant (same rules as the order line, butter sticks included) and
+  sent with each result, so the card doesn't duplicate unit logic.
+
 - **Package count compares same-kind units only** (standard factors:
   volume, weight, count with "each" / "ct" / "dozen" as pieces); Tandoor's
   own volume↔weight conversions aren't used for Kroger sizes (the request

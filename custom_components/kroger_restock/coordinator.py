@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
+import math
 import re
 import time
 from typing import TYPE_CHECKING, Any
@@ -87,7 +88,13 @@ from .const import (
 )
 from .links import PRODUCT_ID, product_id_from_text
 from .matching import match_item
-from .pantry import Decision, food_conversions, order_line
+from .pantry import (
+    Decision,
+    food_conversions,
+    order_line,
+    package_in,
+    recipe_total,
+)
 from .schedule import check_spacing, in_order_window, next_window_start, waited_too_long
 from .store import (
     MAX_LOOKUP_CACHE,
@@ -567,6 +574,228 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         )
         manual = order.get("manual")
         item.quantity = int(manual) if manual else line.count
+
+    @staticmethod
+    def item_need(item: ListItem) -> tuple[float, str] | None:
+        """Return what a Tandoor item needs to buy: the shortfall, else the recipe total."""
+        order = (item.tandoor or {}).get("order") or {}
+        if order.get("shortfall") and order.get("stock_unit") and order.get("needed"):
+            return float(order["shortfall"]), str(order["stock_unit"])
+        food = food_conversions(
+            str(
+                (item.tandoor or {}).get("search")
+                or (item.tandoor or {}).get("food_name")
+                or ""
+            )
+        )
+        parts = [tuple(p) for p in order.get("recipe_need") or []]
+        return recipe_total(parts, food) if parts else None
+
+    def with_package(
+        self, item: ListItem, candidates: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Add per_package (one package in the need's unit) for the picker's total."""
+        need = self.item_need(item)
+        if need is None:
+            return candidates
+        food = food_conversions(
+            str(
+                (item.tandoor or {}).get("search")
+                or (item.tandoor or {}).get("food_name")
+                or ""
+            )
+        )
+        return [
+            {**c, "per_package": package_in(c.get("size"), need[1], food)}
+            for c in candidates
+        ]
+
+    def usual_picks(self, item: ListItem) -> dict[str, Any] | None:
+        """Return the remembered combination for this food, scaled to today's need."""
+        if not item.tandoor:
+            return None
+        combo = (self.data.tandoor.get("food_combos") or {}).get(
+            str(item.tandoor.get("food_id"))
+        )
+        if not combo or not combo.get("picks"):
+            return None
+        need = self.item_need(item)
+        scale = 1.0
+        if need and combo.get("need") and combo.get("unit") == need[1]:
+            scale = need[0] / float(combo["need"])
+        picks = [
+            {**p, "quantity": max(1, math.ceil(int(p["quantity"]) * scale - 1e-9))}
+            for p in combo["picks"]
+        ]
+        text = " + ".join(
+            f"{p['quantity']} × {p.get('name') or p['product_id']}"
+            + (f" ({p['size']})" if p.get("size") else "")
+            for p in picks
+        )
+        return {"text": f"Your usual: {text}", "picks": self.with_package(item, picks)}
+
+    async def async_choose(
+        self, item_id: str, picks: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Confirm the picker: one or more products, each with a quantity.
+
+        One product goes through the normal resolve. Several become one cart
+        line each, grouped under the item's row; for a Tandoor food the
+        combination is remembered (and offered, scaled, next time).
+        """
+        chosen = [
+            (str(p["product_id"]), int(p["quantity"]))
+            for p in picks
+            if int(p.get("quantity") or 0) > 0
+        ]
+        if not chosen:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="nothing_picked"
+            )
+        if len(chosen) == 1:
+            item = self.get_item(item_id)
+            if item.tandoor:
+                combos = self.data.tandoor.get("food_combos") or {}
+                combos.pop(str(item.tandoor.get("food_id")), None)
+            return await self.async_resolve(
+                item_id, chosen[0][0], quantity=chosen[0][1]
+            )
+        async with self._lock:
+            item = self.get_item(item_id)
+            if item.status not in (
+                ItemStatus.UNMATCHED,
+                ItemStatus.NEEDS_REVIEW,
+                ItemStatus.CONFIRM_QUANTITY,
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_resolvable",
+                    translation_placeholders={"status": str(item.status)},
+                )
+            products: list[tuple[Product, int]] = []
+            for product_id, quantity in chosen:
+                product = await self._get_product(product_id)
+                if product is None:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="product_not_found",
+                        translation_placeholders={"product_id": product_id},
+                    )
+                products.append((product, quantity))
+            if item.tandoor:
+                self._remember_combo(item, products)
+            fresh: list[tuple[Product, int]] = []
+            in_cart: list[tuple[ListItem, int]] = []
+            for product, quantity in products:
+                duplicate = (
+                    self.cart_record_match(
+                        product_id=product.product_id, upc=product.upc, exclude=item
+                    )
+                    if item.tandoor
+                    else None
+                )
+                if duplicate is not None:
+                    in_cart.append((duplicate, quantity))
+                else:
+                    fresh.append((product, quantity))
+            lines: list[dict[str, Any]] = []
+            if fresh:
+                product, quantity = fresh[0]
+                self._apply_product(item, product)
+                item.quantity = quantity
+                if item.tandoor and item.tandoor.get("order") is not None:
+                    item.tandoor["order"].update(
+                        {"manual": quantity, "confirmed": True}
+                    )
+                outcome = await self._settle(item, product)
+                lines.append(self._line_result(item, outcome))
+                for product, quantity in fresh[1:]:
+                    line = ListItem(
+                        name=product.description,
+                        status=ItemStatus.WAITING,
+                        source=item.source,
+                        quantity=quantity,
+                        group=item.id,
+                    )
+                    self._apply_product(line, product)
+                    self.data.items.append(line)
+                    lines.append(
+                        self._line_result(line, await self._settle(line, product))
+                    )
+                self._remember(ProcessOutcome(ScanResult.IN_CART, item), item.source)
+            # Products already in this cart: ask on their rows (per line).
+            for index, (duplicate, quantity) in enumerate(in_cart):
+                if not fresh and index == 0:
+                    self.park_cart_duplicate(item, duplicate, quantity)
+                else:
+                    self.park_cart_duplicate(
+                        self._question_for(item), duplicate, quantity
+                    )
+                lines.append(
+                    {
+                        "item_id": duplicate.id,
+                        "name": duplicate.name,
+                        "quantity": quantity,
+                        "result": "already_in_cart",
+                        "message": self.cart_duplicate_text(duplicate),
+                    }
+                )
+            self._changed()
+        return {
+            "result": "chosen",
+            "item_id": item.id,
+            "name": item.tandoor.get("search") if item.tandoor else item.name,
+            "lines": lines,
+        }
+
+    @staticmethod
+    def _line_result(item: ListItem, outcome: ProcessOutcome) -> dict[str, Any]:
+        result = {
+            "item_id": item.id,
+            "name": item.name,
+            "size": item.size,
+            "quantity": item.quantity,
+            "result": str(outcome.result),
+            "status": str(item.status),
+            "pushed": outcome.pushed,
+        }
+        if outcome.error:
+            result["error"] = outcome.error
+        return result
+
+    @staticmethod
+    def _question_for(item: ListItem) -> ListItem:
+        """Return a stand-in carrying the food (no entries) for a per-line question."""
+        tandoor = item.tandoor or {}
+        return ListItem(
+            name=item.name,
+            status=ItemStatus.NEEDS_REVIEW,
+            source=ItemSource.TANDOOR,
+            tandoor={
+                "food_id": tandoor.get("food_id"),
+                "food_name": tandoor.get("food_name"),
+                "entries": [],
+            },
+        )
+
+    def _remember_combo(
+        self, item: ListItem, products: list[tuple[Product, int]]
+    ) -> None:
+        """Remember the products (and proportions) picked for this food."""
+        food_id = str(item.tandoor["food_id"])  # type: ignore[index]
+        need = self.item_need(item)
+        combos = self.data.tandoor.setdefault("food_combos", {})
+        combos[food_id] = {
+            "need": need[0] if need else None,
+            "unit": need[1] if need else None,
+            "picks": [{**candidate(p), "quantity": q} for p, q in products],
+        }
+        # A combination opens the picker next time instead of auto-ordering one.
+        (self.data.tandoor.get("food_matches") or {}).pop(food_id, None)
+
+    def group_lines(self, item: ListItem) -> list[ListItem]:
+        """Return the other product lines of this ingredient row."""
+        return [i for i in self.data.items if i.group == item.id]
 
     def needs_quantity_confirm(self, item: ListItem) -> bool:
         """Return True if the package count is a guess that should be confirmed.
@@ -1873,7 +2102,10 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         return self._response(outcome, record)
 
     async def async_search_products(
-        self, query: str, limit: int = MAX_REVIEW_CANDIDATES
+        self,
+        query: str,
+        limit: int = MAX_REVIEW_CANDIDATES,
+        item_id: str | None = None,
     ) -> dict[str, Any]:
         """Search the store's catalog, closest matches first (for the Fix pop-up)."""
         query = " ".join(query.split())
@@ -1882,7 +2114,10 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 translation_domain=DOMAIN, translation_key="empty_name"
             )
         ranked = rank_products(query, await self._search(query))
-        return {"query": query, "products": [candidate(p) for p in ranked[:limit]]}
+        products = [candidate(p) for p in ranked[:limit]]
+        if item_id and (item := self._item_or_none(item_id)) is not None:
+            products = self.with_package(item, products)
+        return {"query": query, "products": products}
 
     async def async_sync(self) -> dict[str, Any]:
         """Push any in-cart items whose quantity hasn't been fully pushed.
@@ -2024,9 +2259,13 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         to_remove = max(0, in_cart - quantity)
         pushed_units = 0
         error = None
+        lines_in_cart: list[ListItem] = []
         if quantity <= 0:
             self._release_question(item)
-            self.data.items = [i for i in self.data.items if i.id != item.id]
+            lines = self.group_lines(item)
+            lines_in_cart = [i for i in lines if i.pushed_quantity > 0]
+            gone = {item.id, *(i.id for i in lines)}
+            self.data.items = [i for i in self.data.items if i.id not in gone]
             result = "removed"
         else:
             item.quantity = quantity
@@ -2050,7 +2289,26 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         }
         if error:
             response["error"] = error
-        if to_remove:
+        if lines_in_cart:
+            # The ingredient's other product lines left the list too, but the
+            # Kroger cart can't be changed from here.
+            names = ", ".join(f"{i.name} ×{i.pushed_quantity}" for i in lines_in_cart)
+            response["removed_lines"] = len(lines_in_cart)
+            response["kroger_cart_remove"] = to_remove + sum(
+                i.pushed_quantity for i in lines_in_cart
+            )
+            response["warning"] = (
+                f"Removed {item.name} and its other products from the list. Still in "
+                f"your Kroger cart (remove them in the Kroger app): {names}"
+                + (f", {item.name} ×{to_remove}" if to_remove else "")
+                + "."
+            )
+            self.config_entry.async_create_task(
+                self.hass,
+                self._async_notify("Kroger cart", response["warning"]),
+                "kroger_restock quantity warning",
+            )
+        elif to_remove:
             warning = (
                 f"Remove {to_remove} from the Kroger app cart: {item.name}. "
                 "Kroger's API can add to the cart but can't remove from it."
@@ -2093,6 +2351,8 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         """Remove items from the list (and our records) for good."""
         async with self._lock:
             ids = set(item_ids)
+            # An ingredient row takes its product lines with it.
+            ids |= {i.id for i in self.data.items if i.group in ids}
             for item in self.data.items:
                 if item.id in ids:
                     self._release_question(item)

@@ -19,6 +19,35 @@ export interface Candidate {
   reason?: string;
   /** Preselected: the household's usual pick (in stock). */
   recommended?: boolean;
+  /** One package in the ingredient's need unit (for the running total). */
+  per_package?: number | null;
+  /** Prefilled quantity ("Your usual"). */
+  quantity?: number;
+}
+
+/** What a Tandoor ingredient needs, for the picker's running total. */
+export interface Need {
+  amount: number;
+  unit: string;
+  text: string;
+}
+
+/** "Selected 1 × Half Gallon + 1 × 1 qt = 12 cups · need 10 cups", and its colour. */
+export function selectionLine(
+  picked: Array<{ candidate: Candidate; quantity: number }>,
+  need?: Need | null,
+): { text: string; tone: "ok" | "short" | "plain" } | null {
+  if (!picked.length) return null;
+  const parts = picked.map(({ candidate, quantity }) => `${quantity} × ${candidate.size || candidate.name}`).join(" + ");
+  const comparable = !!need && picked.every(({ candidate }) => typeof candidate.per_package === "number");
+  if (!need || !comparable) return { text: `Selected ${parts}`, tone: "plain" };
+  const total = picked.reduce((sum, { candidate, quantity }) => sum + quantity * (candidate.per_package as number), 0);
+  const unit = need.text.replace(/^[\d.,\s/]+/, "") || need.unit;
+  const round = (n: number) => `${Math.round(n * 100) / 100}`;
+  return {
+    text: `Selected ${parts} = ${round(total)} ${unit} · need ${round(need.amount)}`,
+    tone: total + 1e-9 >= need.amount ? "ok" : "short",
+  };
 }
 
 export interface FixItem {
@@ -28,7 +57,11 @@ export interface FixItem {
   quantity: number;
   candidates?: Candidate[];
   /** Imported from Tandoor: how much to order ("Need 6 cups … → order 1"). */
-  tandoor?: { order?: string | null } | null;
+  tandoor?: {
+    order?: string | null;
+    need?: Need | null;
+    usual?: { text: string; picks: Candidate[] } | null;
+  } | null;
 }
 
 export type CallService = (service: string, data: Record<string, unknown>) => Promise<ScanResponse & Record<string, any>>;
@@ -55,7 +88,7 @@ export class RestockFixDialog extends LitElement {
     searched: { state: true },
     confirmRemove: { state: true },
     brokenImages: { state: true },
-    qty: { state: true },
+    picks: { state: true },
   };
 
   item!: FixItem;
@@ -68,9 +101,12 @@ export class RestockFixDialog extends LitElement {
   onClose?: () => void;
 
   results: Candidate[] = [];
-  /** Quantity stepper (Tandoor items); sent with the pick only if changed. */
-  qty = 1;
-  qtyChanged = false;
+  /** Product ID -> quantity (0 = not chosen). */
+  picks: Record<string, number> = {};
+  /** Every product shown so far, so a pick survives a new search. */
+  private known: Record<string, Candidate> = {};
+  /** The user changed a quantity (else a single pick lets the server size it). */
+  touched = false;
   query = "";
   busy = false;
   error = "";
@@ -88,10 +124,50 @@ export class RestockFixDialog extends LitElement {
     return this.results.find((m) => m.recommended && m.in_stock !== false);
   }
 
+  /** Several products per ingredient (Tandoor); one product for scans. */
+  get multi(): boolean {
+    return !!this.item.tandoor;
+  }
+
+  get picked(): Array<{ candidate: Candidate; quantity: number }> {
+    return Object.entries(this.picks)
+      .filter(([, q]) => q > 0)
+      .map(([id, quantity]) => ({ candidate: this.known[id], quantity }))
+      .filter((p) => p.candidate);
+  }
+
+  quantityOf(c: Candidate): number {
+    return this.picks[c.product_id] ?? 0;
+  }
+
+  /** Tap on a product: choose it (a scan keeps its quantity; else 1). */
+  select(c: Candidate): void {
+    if (this.quantityOf(c)) return;
+    this.setQuantity(c, this.multi ? 1 : Math.max(1, this.item.quantity || 1), false);
+  }
+
+  setQuantity(c: Candidate, quantity: number, touched = true): void {
+    const q = Math.min(99, Math.max(0, quantity));
+    this.known[c.product_id] = c;
+    this.picks = !this.multi && q > 0 ? { [c.product_id]: q } : { ...this.picks, [c.product_id]: q };
+    if (touched) this.touched = true;
+  }
+
   connectedCallback(): void {
     super.connectedCallback();
-    this.qty = Math.max(1, this.item.quantity || 1);
     this.results = (this.item.candidates ?? []).slice(0, MAX_MATCHES);
+    for (const c of this.results) this.known[c.product_id] = c;
+    const usual = this.item.tandoor?.usual?.picks ?? [];
+    if (usual.length) {
+      // "Your usual", scaled to today's need: prefilled and listed first.
+      const ids = new Set(usual.map((u) => u.product_id));
+      this.results = [...usual, ...this.results.filter((c) => !ids.has(c.product_id))];
+      for (const u of usual) this.known[u.product_id] = u;
+      this.picks = Object.fromEntries(usual.map((u) => [u.product_id, Math.max(1, u.quantity ?? 1)]));
+      this.touched = true; // quantities come from the remembered combination
+    } else if (this.recommended) {
+      this.picks = { [this.recommended.product_id]: Math.max(1, this.item.quantity || 1) };
+    }
     // A barcode that wasn't found is named after the code: not a useful search.
     this.query = this.item.status === "unmatched" && /^\d+$/.test(this.item.name) ? "" : this.item.name;
     document.addEventListener("keydown", this.keyHandler);
@@ -148,7 +224,9 @@ export class RestockFixDialog extends LitElement {
     this.busy = true;
     this.error = "";
     try {
-      const result = await this.callService("search_products", { query, limit: MAX_MATCHES });
+      const data: Record<string, unknown> = { query, limit: MAX_MATCHES };
+      if (this.item.tandoor) data.item_id = this.item.item_id;
+      const result = await this.callService("search_products", data);
       this.results = (result.products ?? []).slice(0, MAX_MATCHES);
       this.searched = true;
     } catch (err) {
@@ -158,14 +236,31 @@ export class RestockFixDialog extends LitElement {
     }
   }
 
+  /** Pick one product (its current or a quantity of 1) and confirm. */
   async pick(match: Candidate): Promise<void> {
-    if (this.busy) return;
+    if (!this.quantityOf(match)) this.setQuantity(match, 1, false);
+    if (this.multi) this.picks = { [match.product_id]: this.quantityOf(match) };
+    await this.confirm();
+  }
+
+  /** "Add to cart": every picked product at once. */
+  async confirm(): Promise<void> {
+    const picked = this.picked;
+    if (this.busy || !picked.length) return;
     this.busy = true;
     this.error = "";
     try {
-      const data: Record<string, unknown> = { item_id: this.item.item_id, product_id: match.product_id };
-      if (this.qtyChanged) data.quantity = this.qty;
-      const response = await this.callService("resolve_item", data);
+      let response;
+      if (picked.length === 1) {
+        const data: Record<string, unknown> = { item_id: this.item.item_id, product_id: picked[0].candidate.product_id };
+        if (this.touched || !this.multi) data.quantity = picked[0].quantity;
+        response = await this.callService("resolve_item", data);
+      } else {
+        response = await this.callService("choose_products", {
+          item_id: this.item.item_id,
+          picks: picked.map((p) => ({ product_id: p.candidate.product_id, quantity: p.quantity })),
+        });
+      }
       this.finish();
       this.onDone?.(response, "resolve");
     } catch (err) {
@@ -194,20 +289,14 @@ export class RestockFixDialog extends LitElement {
     }
   }
 
-  private step(delta: number): void {
-    this.qty = Math.min(99, Math.max(1, this.qty + delta));
-    this.qtyChanged = true;
-  }
-
-  private renderQuantity() {
-    const line = this.item.tandoor?.order;
-    return html`<div class="qty">
-      <span class="qty-label">Order</span>
-      <button class="step" @click=${() => this.step(-1)} ?disabled=${this.qty <= 1} aria-label="One less">−</button>
-      <span class="qty-value">${this.qty}</span>
-      <button class="step" @click=${() => this.step(1)} ?disabled=${this.qty >= 99} aria-label="One more">+</button>
-      ${line ? html`<span class="qty-line">${line}</span>` : nothing}
-    </div>`;
+  private renderSummary() {
+    const t = this.item.tandoor;
+    const line = selectionLine(this.picked, t?.need);
+    return html`
+      ${t?.order ? html`<div class="qty-line">${t.order}</div>` : nothing}
+      ${t?.usual ? html`<div class="usual">${t.usual.text}</div>` : nothing}
+      ${line ? html`<div class="total ${line.tone}" role="status">${line.text}</div>` : nothing}
+    `;
   }
 
   render() {
@@ -225,7 +314,7 @@ export class RestockFixDialog extends LitElement {
             <div class="for">
               for “${item.name}”${item.quantity > 1 && !item.tandoor ? html` ×${item.quantity}` : nothing}
             </div>
-            ${item.tandoor ? this.renderQuantity() : nothing}
+            ${this.renderSummary()}
           </div>
           <button class="close" @click=${this.close} aria-label="Close">✕</button>
         </header>
@@ -259,13 +348,11 @@ export class RestockFixDialog extends LitElement {
                     : "No matches yet. Search by name."}
               </div>`}
         </div>
-        ${this.recommended
-          ? html`<div class="confirm-row">
-              <button class="use" @click=${() => this.pick(this.recommended!)} ?disabled=${this.busy}>
-                Use ${this.recommended.name}
-              </button>
-            </div>`
-          : nothing}
+        <div class="confirm-row">
+          <button class="use" @click=${this.confirm} ?disabled=${this.busy || !this.picked.length}>
+            ${this.addLabel()}
+          </button>
+        </div>
         <footer>
           <button class="remove ${this.confirmRemove ? "confirm" : ""}" @click=${this.removeItem} ?disabled=${this.busy}>
             ${this.confirmRemove ? "Tap again to remove" : "Remove item"}
@@ -281,13 +368,27 @@ export class RestockFixDialog extends LitElement {
     `;
   }
 
+  private addLabel(): string {
+    const picked = this.picked;
+    if (!picked.length) return "Pick a product";
+    const units = picked.reduce((n, p) => n + p.quantity, 0);
+    return picked.length === 1 && units === 1 ? `Add ${picked[0].candidate.name} to cart` : `Add ${units} to cart`;
+  }
+
   private renderMatch(m: Candidate) {
     const details = [m.brand && !m.name.toLowerCase().includes(m.brand.toLowerCase()) ? m.brand : "", m.size]
       .filter(Boolean)
       .join(" · ");
     const meta = [money(m.price), m.aisle].filter(Boolean).join(" · ");
-    const classes = ["match", m.recommended ? "recommended" : "", m.in_stock === false ? "unavailable" : ""].join(" ");
-    return html`<button class=${classes} @click=${() => this.pick(m)} ?disabled=${this.busy}>
+    const quantity = this.quantityOf(m);
+    const classes = [
+      "match",
+      m.recommended ? "recommended" : "",
+      m.in_stock === false ? "unavailable" : "",
+      quantity ? "chosen" : "",
+    ].join(" ");
+    return html`<div class="match-row ${quantity ? "chosen" : ""}">
+      <button class=${classes} @click=${() => this.select(m)} ?disabled=${this.busy}>
       ${m.image_url && !this.brokenImages.has(m.image_url)
         ? html`<img
             src=${m.image_url}
@@ -306,8 +407,13 @@ export class RestockFixDialog extends LitElement {
           ${meta}${m.in_stock === false ? html`<span class="oos">Out of stock</span>` : nothing}
         </span>
       </span>
-      <span class="pick">Pick</span>
-    </button>`;
+    </button>
+      <span class="stepper">
+        <button class="step" @click=${() => this.setQuantity(m, this.quantityOf(m) - 1)} ?disabled=${this.busy || quantity <= 0} aria-label=${`One less ${m.name}`}>−</button>
+        <span class="qty-value">${quantity}</span>
+        <button class="step" @click=${() => this.setQuantity(m, this.quantityOf(m) + 1)} ?disabled=${this.busy || quantity >= 99} aria-label=${`One more ${m.name}`}>+</button>
+      </span>
+    </div>`;
   }
 
   static styles = css`
@@ -455,6 +561,47 @@ export class RestockFixDialog extends LitElement {
       padding: 20px 12px;
       color: var(--secondary-text-color, #727272);
     }
+    .match-row {
+      display: flex;
+      align-items: center;
+      border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+    }
+    .match-row.chosen {
+      background: var(--secondary-background-color, #f5f5f5);
+    }
+    .stepper {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 6px;
+    }
+    .stepper .step {
+      width: 32px;
+      height: 32px;
+      border-radius: 16px;
+      border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+      background: transparent;
+      font-size: 18px;
+      line-height: 1;
+    }
+    .total {
+      margin-top: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      background: var(--secondary-background-color, #f5f5f5);
+    }
+    .total.ok {
+      color: var(--success-color, #43a047);
+    }
+    .total.short {
+      color: var(--warning-color, #ffa600);
+    }
+    .usual {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--primary-color, #03a9f4);
+    }
     button.match {
       display: flex;
       align-items: center;
@@ -463,9 +610,10 @@ export class RestockFixDialog extends LitElement {
       text-align: left;
       padding: 10px 8px;
       border: none;
-      border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
       background: transparent;
       border-radius: 0;
+      flex: 1;
+      min-width: 0;
     }
     button.match:last-child {
       border-bottom: none;

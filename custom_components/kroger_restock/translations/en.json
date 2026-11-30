@@ -405,6 +405,9 @@
     "invalid_decision": {
       "message": "Unknown decision."
     },
+    "nothing_picked": {
+      "message": "Pick at least one product (quantity 1 or more)."
+    },
     "not_confirm_quantity": {
       "message": "That item isn't waiting for its quantity to be confirmed (it's {status})."
     },
@@ -677,6 +680,10 @@
           "name": "Results",
           "description": "How many products to return (1-10)."
         },
+        "item_id": {
+          "name": "Item ID",
+          "description": "Optional: the list item being fixed, so each result says how much of its need one package covers."
+        },
         "config_entry_id": {
           "name": "Config entry",
           "description": "The Kroger Restock entry to use. Only needed if you have more than one."
@@ -754,6 +761,24 @@
         "decision": {
           "name": "Decision",
           "description": "order, skip or have_it."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Kroger Restock entry to use. Only needed if you have more than one."
+        }
+      }
+    },
+    "choose_products": {
+      "name": "Choose products",
+      "description": "Confirms the product picker: one or more Kroger products, each with a quantity. One product works like Resolve item. Several become one cart line each, grouped under the item's row; for an imported Tandoor food the combination is remembered and offered (scaled to the need) next time.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "The list item the products are for."
+        },
+        "picks": {
+          "name": "Picks",
+          "description": "List of {product_id, quantity}; quantity 0 means not chosen."
         },
         "config_entry_id": {
           "name": "Config entry",

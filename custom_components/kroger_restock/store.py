@@ -81,6 +81,10 @@ class ListItem:
     # cart (added since the last order); waits for Add more / Skip:
     # {quantity, entries, food_id, food_name, note, at}.
     cart_duplicate: dict[str, Any] | None = None
+    # Another product line of the same ingredient: the ID of the ingredient's
+    # row (several products picked for one Tandoor food). Removing that row
+    # removes its lines from the list.
+    group: str | None = None
 
     @property
     def active(self) -> bool:

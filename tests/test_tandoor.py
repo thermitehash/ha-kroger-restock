@@ -1860,3 +1860,187 @@ async def test_cant_compare_goes_through_in_automatic_mode(
     await run_import(hass)
     assert by_name(connected, "Chicken broth").status is ItemStatus.IN_CART
     assert fake_api.cart_lines == [("0000000000501", 1)]
+
+
+# ---------------------------------------------------------------------------
+# v0.18.2: picker with quantities and several products per ingredient
+
+HALF_GALLON = "0000000000601"
+QUART = "0000000000602"
+
+
+def milk(fake_api: FakeKrogerApi) -> None:
+    half = make_product(HALF_GALLON, "Kroger 2% Milk", size="Half Gallon")
+    quart = make_product(QUART, "Kroger 2% Milk Quart", size="1 qt")
+    fake_api.add(half)
+    fake_api.add(quart)
+    fake_api.search_results["milk"] = [half, quart]
+
+
+async def milk_item(hass: HomeAssistant, entry: MockConfigEntry, tandoor, cups: float):  # type: ignore[no-untyped-def]
+    tandoor.add(7, "Milk", cups, "cups", "Soup")
+    await run_import(hass)
+    return next(
+        i
+        for i in items(entry)
+        if i.tandoor
+        and i.tandoor["food_id"] == 7
+        and i.status is ItemStatus.NEEDS_REVIEW
+    )
+
+
+async def test_pick_two_of_one_product_for_a_scanned_item(
+    hass: HomeAssistant, connected: MockConfigEntry, fake_api: FakeKrogerApi
+) -> None:
+    milk(fake_api)
+    result = await call(hass, "add_item", name="milk")
+    assert result["result"] == "needs_review"
+    await call(
+        hass,
+        "choose_products",
+        item_id=result["item_id"],
+        picks=[
+            {"product_id": QUART, "quantity": 2},
+            {"product_id": HALF_GALLON, "quantity": 0},
+        ],
+    )
+    assert fake_api.cart_lines == [(QUART, 2)]
+
+
+async def test_two_sizes_reach_the_cart_grouped_under_the_ingredient(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == item.id
+    )
+    # The picker's running total: need and one package in the need's unit.
+    assert row["tandoor"]["need"]["text"] == "10 cups"
+    assert {c["product_id"]: c["per_package"] for c in row["candidates"]} == {
+        HALF_GALLON: 8.0,
+        QUART: 4.0,
+    }
+    result = await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    assert result["result"] == "chosen" and len(result["lines"]) == 2
+    assert sorted(fake_api.cart_lines) == [(HALF_GALLON, 1), (QUART, 1)]
+    line = next(i for i in items(connected) if i.product_id == QUART)
+    assert line.group == item.id
+    await hass.async_block_till_done()
+    attrs = hass.states.get(RECENT).attributes
+    assert all(
+        r["item_id"] != line.id for r in attrs["items"]
+    )  # nested, not its own row
+    row = next(r for r in attrs["items"] if r["item_id"] == item.id)
+    assert [(ln["name"], ln["size"], ln["quantity"]) for ln in row["lines"]] == [
+        ("Kroger 2% Milk", "Half Gallon", 1),
+        ("Kroger 2% Milk Quart", "1 qt", 1),
+    ]
+    # Each line counts in the cart tally.
+    tally = connected.runtime_data.coordinator.data.cart_tally
+    assert tally[HALF_GALLON] == 1 and tally[QUART] == 1
+
+
+async def test_remembered_combination_is_scaled_to_the_new_need(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 3},
+        ],
+    )
+    await order_placed(connected)  # a new cart
+    again = await milk_item(hass, connected, tandoor, 6)
+    assert again.status is ItemStatus.NEEDS_REVIEW  # the picker opens prefilled
+    assert len(fake_api.cart_lines) == 2  # nothing ordered by itself
+    await hass.async_block_till_done()
+    row = next(
+        r
+        for r in hass.states.get(RECENT).attributes["items"]
+        if r["item_id"] == again.id
+    )
+    usual = row["tandoor"]["usual"]
+    # 6 / 10 of 1 half gallon -> 1; of 3 quarts -> 1.8 -> 2 (rounded up).
+    assert [(p["product_id"], p["quantity"]) for p in usual["picks"]] == [
+        (HALF_GALLON, 1),
+        (QUART, 2),
+    ]
+    assert usual["text"] == (
+        "Your usual: 1 × Kroger 2% Milk (Half Gallon) + 2 × Kroger 2% Milk Quart (1 qt)"
+    )
+
+
+async def test_already_in_cart_is_checked_per_line(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    await scan(hass, QUART)  # the quart is already in the cart
+    item = await milk_item(hass, connected, tandoor, 10)
+    result = await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    assert fake_api.cart_lines == [(QUART, 1), (HALF_GALLON, 1)]  # quart not again
+    assert [ln["result"] for ln in result["lines"]] == ["in_cart", "already_in_cart"]
+    scanned = next(i for i in items(connected) if i.product_id == QUART)
+    assert scanned.cart_duplicate["quantity"] == 1
+    assert scanned.cart_duplicate["food_name"] == "Milk"
+
+
+async def test_removing_the_ingredient_removes_its_lines(
+    hass: HomeAssistant,
+    connected: MockConfigEntry,
+    tandoor: FakeTandoor,
+    fake_api: FakeKrogerApi,
+) -> None:
+    milk(fake_api)
+    pantry_off(hass, connected)
+    item = await milk_item(hass, connected, tandoor, 10)
+    await call(
+        hass,
+        "choose_products",
+        item_id=item.id,
+        picks=[
+            {"product_id": HALF_GALLON, "quantity": 1},
+            {"product_id": QUART, "quantity": 1},
+        ],
+    )
+    result = await call(hass, "set_quantity", item_id=item.id, quantity=0)
+    assert result["result"] == "removed" and result["removed_lines"] == 1
+    assert "Still in your Kroger cart" in result["warning"]
+    assert result["kroger_cart_remove"] == 2
+    assert not [i for i in items(connected) if i.product_id in (HALF_GALLON, QUART)]

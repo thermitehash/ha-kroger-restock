@@ -5,7 +5,7 @@ import { LitElement, css, html, nothing, type PropertyValues, type TemplateResul
 import "./camera";
 import type { RestockCameraScanner } from "./camera";
 import "./fix-dialog";
-import type { Candidate, RestockFixDialog } from "./fix-dialog";
+import type { Candidate, Need, RestockFixDialog } from "./fix-dialog";
 import "./pantry-dialog";
 import { bulkLine, decisionLine, type AlreadyInCart, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
 import { NativeScanner, externalBus, nativeScannerAvailable } from "./native-scanner";
@@ -65,7 +65,13 @@ export interface RecentItem {
     order?: string | null;
     /** False: the package size couldn't be compared; 1 is a suggestion. */
     order_comparable?: boolean;
+    /** What the picker's running total compares against. */
+    need?: Need | null;
+    /** The remembered combination, scaled to today's need. */
+    usual?: { text: string; picks: Candidate[] } | null;
   } | null;
+  /** Several products for one ingredient: one cart line each (this row first). */
+  lines?: Array<{ item_id: string; name: string; size?: string | null; quantity: number; status: string }> | null;
   /** Kroger Restock already put this in the cart; a Tandoor need waits. */
   already_in_cart?: AlreadyInCart | null;
 }
@@ -654,13 +660,27 @@ export class KrogerRestockCard extends LitElement {
     const canLink = !!t && (t.pantry_state === "not_in_pantry" || t.pantry_link === "auto");
     const pantryAction = item.status === "link_pantry" ? "Link" : item.status === "check_pantry" ? "Check" : "";
     const confirming = this._confirmRemove === item.item_id;
-    const name = [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
+    const grouped = !!item.lines?.length;
+    // An ingredient with several products is titled by the ingredient.
+    const name = grouped
+      ? t?.search || t?.food || item.name
+      : [item.name, item.size ? `(${item.size})` : ""].filter(Boolean).join(" ");
     const outNow = item.status === "in_cart" && /out of stock/i.test(item.status_text ?? "");
     return html`<li class="row status-${item.status} ${outNow ? "out-now" : ""}">
       <div class="main">
         <div class="name">
-          <span>${name}</span>${item.quantity > 1 ? html`<span class="qty">×${item.quantity}</span>` : nothing}
+          <span>${name}</span>${item.quantity > 1 && !grouped ? html`<span class="qty">×${item.quantity}</span>` : nothing}
         </div>
+        ${grouped
+          ? html`<ul class="lines">
+              ${item.lines!.map(
+                (l) => html`<li>
+                  <span class="line-name">${l.name}</span>${l.size ? html` <span class="line-size">${l.size}</span>` : nothing}
+                  <span class="line-qty">×${l.quantity}</span>
+                </li>`,
+              )}
+            </ul>`
+          : nothing}
         <div class="sub">
           ${item.status_text ?? item.status}${item.at ? html` · ${relativeTime(item.at)}` : nothing}
         </div>
@@ -927,6 +947,20 @@ export class KrogerRestockCard extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    ul.lines {
+      list-style: none;
+      margin: 2px 0 0;
+      padding: 0 0 0 10px;
+      border-left: 2px solid var(--divider-color);
+      font-size: 13px;
+    }
+    ul.lines .line-size {
+      color: var(--secondary-text-color);
+    }
+    ul.lines .line-qty {
+      margin-left: 6px;
+      font-weight: 500;
     }
     .order-line {
       margin-top: 2px;

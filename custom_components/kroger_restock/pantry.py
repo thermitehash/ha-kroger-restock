@@ -656,6 +656,19 @@ def recipe_total(
     return total, unit
 
 
+def package_in(
+    kroger_size: str | None,
+    unit: str,
+    food: list[Conversion] = (),  # type: ignore[assignment]
+) -> float | None:
+    """One Kroger package in the need's unit ('Half Gallon' in cups = 8), or None."""
+    size = parse_size(kroger_size)
+    if size is None or size[0] <= 0:
+        return None
+    factor = _same_kind(size[1], unit, food)
+    return size[0] * factor if factor is not None else None
+
+
 def need_summary(parts: list[tuple[float, str]], recipes: list[str]) -> str:
     """'Need 6 cups (Broccoli Cheese Soup)'."""
     total = recipe_total(parts)

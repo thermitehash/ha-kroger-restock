@@ -429,6 +429,7 @@ See [Tandoor recipes and your pantry](#tandoor-recipes-and-your-pantry).
 | --- | --- | --- |
 | `kroger_restock.import_tandoor` | — | Import new Tandoor entries now; returns `imported`, `in_pantry`, `ordered`, `waiting` |
 | `kroger_restock.pantry_decision` | `item_id`, `decision` (`order` / `skip` / `have_it`) | Decide for an imported item |
+| `kroger_restock.choose_products` | `item_id`, `picks` (list of `product_id`, `quantity`) | Confirm the picker: one product works like `resolve_item`; several become one cart line each under the item's row, and the combination is remembered for a Tandoor food |
 | `kroger_restock.confirm_quantity` | `item_id`, `quantity` (optional) | Order an item waiting on **How many?** (its package size couldn't be compared), with the suggested or a given count |
 | `kroger_restock.order_not_in_pantry` | — | Order every item waiting for **Link to pantry item** (like **Order anyway** on each); returns `count`, `ordered`, `waiting` |
 | `kroger_restock.already_in_cart_decision` | `item_id`, `decision` (`add_more` / `skip`) | Answer an **Already in cart** row: add the shortfall (1 if unknown), or skip it (Tandoor stays unchecked) |
@@ -1132,10 +1133,25 @@ Every 15 minutes by default (also the **Import from Tandoor** button and the
    - a brand you've bought for similar products,
    - then Kroger's order.
 
-   The top in-stock one is **Recommended** and preselected: one tap (**Use
-   …**) confirms, and the pick is remembered. An out-of-stock favourite is
-   shown greyed and the next one is recommended. With no history, nothing is
-   preselected. Nothing goes to the cart without a match.
+   The top in-stock one is **Recommended** and preselected: one tap on **Add
+   to cart** confirms, and the pick is remembered. An out-of-stock favourite
+   is shown greyed and the next one is recommended. With no history, nothing
+   is preselected. Nothing goes to the cart without a match.
+
+   **Quantities and several products:** choosing a product doesn't close the
+   picker. Each result has its own − / + (0 = not chosen), so you can take 2
+   of one product, or two sizes that add up to the recipe amount. A running
+   total at the top (*"Selected 1 × Half Gallon + 1 × 1 qt = 12 cups · need
+   10"*) is green when it covers the need, amber when short, and just lists
+   the picks when the sizes can't be compared. **Add to cart** confirms them
+   all at once: each product becomes its own cart line, listed under the one
+   ingredient row. Removing the ingredient removes its lines from the list,
+   not from the Kroger cart (you're told what to take out in the Kroger app).
+   A combination is remembered for the food and offered next time as **Your
+   usual**, scaled to the new need (rounded up per product); the history
+   ranking still orders the list. The "already in cart" check and the
+   purchase tally work per product line. Scanned items in Needs review use
+   the same picker with a quantity, one product at a time.
 5. **Already in the cart?** Before anything goes to the cart, in every
    pantry-check mode (automatic too), Kroger Restock looks at its own cart
    record: what *it* added since your last order, from scans or earlier

@@ -102,6 +102,9 @@ DECISION_ORDER: Final = "order"
 DECISION_SKIP: Final = "skip"
 DECISION_HAVE_IT: Final = "have_it"
 PANTRY_DECISIONS: Final = (DECISION_ORDER, DECISION_SKIP, DECISION_HAVE_IT)
+# Confirm the picker: one or more products, each with a quantity.
+SERVICE_CHOOSE_PRODUCTS: Final = "choose_products"
+ATTR_PICKS: Final = "picks"
 # Confirm the quantity of an item whose package size couldn't be compared.
 SERVICE_CONFIRM_QUANTITY: Final = "confirm_quantity"
 # Order every Tandoor item still waiting for a pantry link.

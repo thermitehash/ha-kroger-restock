@@ -701,6 +701,20 @@ class TandoorSync:
         if product is None:
             pantry_ids, barcode_product = await self._pantry_product_ids(item)
             product = barcode_product
+        combo = (self.state.get("food_combos") or {}).get(food_id)
+        if product is None and combo and lookup.results is not None:
+            # A remembered combination of products: the picker opens with it
+            # ("Your usual", scaled to today's need) instead of ordering one.
+            term = food_search(item)
+            ranked = rank(term, lookup.results, self._history(pantry_ids))
+            async with coordinator._lock:
+                item.status = ItemStatus.NEEDS_REVIEW
+                item.candidates = [
+                    {**candidate(r.product), "reason": r.reason, "recommended": False}
+                    for r in ranked[:MAX_CANDIDATES]
+                ]
+                coordinator.mark_changed()
+            return "waiting"
         if product is None:
             term = food_search(item)
             results = lookup.results or []
