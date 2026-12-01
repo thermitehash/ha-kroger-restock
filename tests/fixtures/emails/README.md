@@ -15,6 +15,7 @@ up.
 | `05_pickup_receipt.txt` | Final receipt (curly apostrophe subject): survey/promo body, no order number |
 | `06_instacart_receipt.txt` | Instacart final receipt (straight apostrophe subject) |
 | `07_developer_verify.txt` | Kroger Developers verification email (must be ignored) |
+| `08_pickup_confirmed_html.html` | The same confirmation as the HTML Kroger actually sends (no text part): table cells put "Pickup Fee" and `$4.95 $0.00` on separate lines |
 | `synthetic_ready_shorted.html` | Invented out-of-stock + substitution sections (no real email has shown these) |
 | `synthetic_changes.txt` | Invented "changes to your order" email |
 

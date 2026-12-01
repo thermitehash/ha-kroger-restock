@@ -85,6 +85,24 @@ def test_pickup_fee_takes_last_amount() -> None:
     assert parse_order_email(SUBJECTS["delivery_confirmed"], DELIVERY_TEXT).fee == 3.99
 
 
+def test_pickup_fee_in_next_html_cell() -> None:
+    """Fixture 08: the HTML email puts the fee amounts in the next table cell."""
+    parsed = parse_order_email(
+        SUBJECTS["confirmed"], fixture("08_pickup_confirmed_html.html")
+    )
+    assert parsed.fee == 0.0
+    assert parsed.status == OrderStatus.PLACED
+    assert parsed.window == "Mar 4, 2027 4:00pm–5:00pm"
+    assert (parsed.item_count, parsed.total) == (12, 46.95)
+    assert (parsed.subtotal, parsed.savings, parsed.tax) == (48.2, 2.5, 1.25)
+
+
+def test_fee_label_without_amount_on_next_line() -> None:
+    """A fee label whose next line isn't just amounts leaves the fee unknown."""
+    text = "Pickup Fee\n\nWe'll waive it for orders over $35.00 next time\n"
+    assert parse_order_email(SUBJECTS["confirmed"], text).fee is None
+
+
 def test_pickup_confirmed_old_subject_double_space() -> None:
     parsed = parse_order_email(SUBJECTS["confirmed_old"], CONFIRMED_OLD_TEXT)
     assert parsed.status == OrderStatus.PLACED

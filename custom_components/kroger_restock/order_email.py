@@ -156,6 +156,7 @@ _ITEM_COUNT = re.compile(r"\bnumber of items\s*:?\s*(\d+)", re.I)
 # charge, so the last amount on the line wins.
 _FEE_LINE = re.compile(r"\b(?:pick[ -]?up|delivery|service) fee\b(.*)$", re.I)
 _AMOUNT = re.compile(r"\$\s?([\d,]+\.\d{2})")
+_AMOUNTS_ONLY = re.compile(r"^(?:-?\s?\$\s?[\d,]+\.\d{2}\s*)+$")
 _ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u034f]")
 _HTML_TAG = re.compile(r"<(?:html|body|div|table|tr|td|p|br|span|b|strong)\b", re.I)
 _DELIVERY_BODY = re.compile(
@@ -192,6 +193,26 @@ _TOTAL = re.compile(r"(?<![a-z])total\*?\s*:?\s*\$\s?([\d,]+\.\d{2})", re.I)
 _SUBTOTAL = re.compile(r"\bsub-?total\*?\s*:?\s*\$\s?([\d,]+\.\d{2})", re.I)
 _SAVINGS = re.compile(r"\bsavings\s*:?\s*-?\s*\$\s?([\d,]+\.\d{2})", re.I)
 _TAX = re.compile(r"\b(?:sales\s+)?tax\s*:?\s*\$\s?([\d,]+\.\d{2})", re.I)
+
+
+def _find_fee(lines: list[str]) -> float | None:
+    """Return the fee actually charged, e.g. 0.0 for "Pickup Fee $4.95 $0.00".
+
+    The text forms put the amounts on the label's line. Kroger's HTML email
+    puts them in the next table cell, so they arrive on the next non-empty
+    line; that line is used only when it holds nothing but amounts.
+    """
+    for index, line in enumerate(lines):
+        if not (m := _FEE_LINE.search(line)):
+            continue
+        amounts = _AMOUNT.findall(m.group(1))
+        if not amounts and not m.group(1).strip():
+            following = next((n for n in lines[index + 1 : index + 3] if n), "")
+            if _AMOUNTS_ONLY.match(following):
+                amounts = _AMOUNT.findall(following)
+        if amounts:
+            return float(amounts[-1].replace(",", ""))
+    return None
 
 
 def _money(pattern: re.Pattern[str], body: str) -> float | None:
@@ -516,11 +537,7 @@ def parse_order_email(subject: str, text: str) -> OrderEmail:
     window = _find_window(lines)
     item_count = int(m.group(1)) if (m := _ITEM_COUNT.search(body)) else None
     total = float(m.group(1).replace(",", "")) if (m := _TOTAL.search(body)) else None
-    fee = None
-    for line in lines:
-        if (m := _FEE_LINE.search(line)) and (amounts := _AMOUNT.findall(m.group(1))):
-            fee = float(amounts[-1].replace(",", ""))
-            break
+    fee = _find_fee(lines)
 
     # Pickup vs delivery comes from the body: Kroger uses the same subject
     # ("Order Confirmed, <name>") for both. Only "Instacart" in a subject

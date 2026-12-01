@@ -2,6 +2,16 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.3: pickup fee from the HTML email
+
+- **The fee amounts may sit on the next line** after the "Pickup Fee"
+  label: Kroger's real confirmation is HTML only, and the label and amounts
+  are separate table cells. The next non-empty line is used only when it
+  holds nothing but dollar amounts, so unrelated text with a price is never
+  read as the fee. The last amount still wins (`$4.95 $0.00` → 0.00).
+- **The fixture is synthetic**, like the others: the real email's table
+  layout with made-up details, not a copy of the email.
+
 ## v0.18.2: unlinked foods don't block the import
 
 - **Each picked product is its own list item** (cart line), with `group`
