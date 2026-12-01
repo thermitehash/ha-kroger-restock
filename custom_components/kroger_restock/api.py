@@ -111,6 +111,13 @@ class Aisle:
             return (10_000, self.description or "")
 
 
+def _temperature(value: Any) -> str | None:
+    """``temperature.indicator`` of a product payload ("Frozen"…), if given."""
+    if isinstance(value, dict):
+        value = value.get("indicator")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 @dataclass(frozen=True, slots=True)
 class Product:
     """A Kroger product as seen at one location."""
@@ -128,6 +135,8 @@ class Product:
     fulfillment: dict[str, bool] = field(default_factory=dict)
     # Every picture: [{perspective, size, url}], best front image first.
     images: tuple[dict[str, str], ...] = ()
+    # Kroger's storage temperature: "Ambient", "Refrigerated" or "Frozen".
+    temperature: str | None = None
 
     @property
     def in_stock(self) -> bool:
@@ -172,6 +181,7 @@ class Product:
                 k: bool(v) for k, v in (item.get("fulfillment") or {}).items()
             },
             images=all_images(data.get("images") or []),
+            temperature=_temperature(data.get("temperature")),
         )
 
 
