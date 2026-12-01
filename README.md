@@ -1293,6 +1293,7 @@ These come from Kroger's public API:
 | Tandoor import, pantry check, history ranking, check-off | New in v0.18.0; tested against fakes shaped from the Tandoor 2.7.8 and Grocy 4.7.1 schemas; not yet run against the real apps |
 | Tandoor items already in the cart: ask instead of adding; reset on the order-confirmed email | New in v0.18.1; unit tests with sample order emails; not yet live |
 | Unlinked foods: not in pantry → Kroger; one confident candidate auto-linked; cleaned food names; bulk order | New in v0.18.2 after the first live import (every item waited on "Link to pantry item"); unit tests; not yet re-run live |
+| Order email parsing on a real confirmation (window, item count, totals, untracked count, stock check) | **Verified live** on the first real order (v0.18.2). Pickup fee read as 0.00 from the HTML email: fixed in v0.18.3, not yet live |
 | Shortcut Perform Action returning response data | **Verified live** (HA iOS app: the `scan_upc` response JSON reached the Shortcut) |
 | Whether the cart accepts an out-of-stock UPC | Unknown (`tests/test_live_cart.py`, run locally). The integration never pushes out-of-stock items either way |
 | Refresh-token lifetime | Unknown |
