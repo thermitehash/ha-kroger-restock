@@ -2,6 +2,24 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.18.4: order progress on the card, Kroger temperature
+
+- **The flow follows the order sensor's status** (Placed, Shopping, Ready /
+  On the way, Picked up / Delivered, Put away); "ready" on a delivery order
+  stays on Shopping. Nothing new is stored: the card reads the sensor.
+- **Put away lasts 6 hours after pickup** (`completed`), matching Pantry
+  Hub's 6-hour unload window, and stays while Unload is on. After that the
+  flow hides, even though the sensor keeps the finished order for 2 days.
+- **The Unload switch is Pantry Hub's own entity** (`switch.pantry_hub_unload`
+  over MQTT discovery, Pantry Hub 0.4.8), found automatically; the card calls
+  `switch.turn_on` / `turn_off`, never Pantry Hub directly. No switch, no
+  toggle (Kroger Restock works without Pantry Hub).
+- **The flow sits above the Scan controls** and is on by default
+  (`show_order: false` hides it), so an existing card shows it without edits.
+- **`temperature` in `lookup_product`** is Kroger's `temperature.indicator`
+  as sent (`Ambient`, `Refrigerated`, `Frozen`), else null. Cached lookups
+  from before this version lack it until the 7-day cache entry expires.
+
 ## v0.18.3: pickup fee from the HTML email
 
 - **The fee amounts may sit on the next line** after the "Pickup Fee"

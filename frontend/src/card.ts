@@ -9,6 +9,7 @@ import type { Candidate, Need, RestockFixDialog } from "./fix-dialog";
 import "./pantry-dialog";
 import { bulkLine, decisionLine, type AlreadyInCart, type PantryMode, type RestockPantryDialog } from "./pantry-dialog";
 import { NativeScanner, externalBus, nativeScannerAvailable } from "./native-scanner";
+import { findOrderSensor, findUnloadSwitch, orderFlow } from "./order-flow";
 import {
   classifyInput,
   quantityLine,
@@ -34,6 +35,10 @@ export interface CardConfig {
   show_input?: boolean;
   show_actions?: boolean;
   shortcut?: string;
+  /** Order progress at the top (default on); entities found automatically. */
+  show_order?: boolean;
+  order_entity?: string;
+  unload_entity?: string;
 }
 
 export interface RecentItem {
@@ -109,6 +114,7 @@ export class KrogerRestockCard extends LitElement {
     _confirmRemove: { state: true },
     _confirmBulk: { state: true },
     _scanning: { state: true },
+    _unloadBusy: { state: true },
   };
 
   hass: any;
@@ -119,6 +125,7 @@ export class KrogerRestockCard extends LitElement {
   _confirmRemove?: string;
   _confirmBulk = false;
   _scanning = false;
+  _unloadBusy = false;
 
   private native?: NativeScanner;
   private camera?: RestockCameraScanner;
@@ -143,6 +150,7 @@ export class KrogerRestockCard extends LitElement {
       scanner: "auto",
       show_input: true,
       show_actions: true,
+      show_order: true,
       ...config,
     };
   }
@@ -173,7 +181,73 @@ export class KrogerRestockCard extends LitElement {
     if (!changed.has("hass") || changed.size > 1) return true;
     const old = changed.get("hass");
     const id = this.entityId;
-    return !old || !id || old.states[id] !== this.hass.states[id];
+    if (!old || !id) return true;
+    return [id, this.orderEntityId, this.unloadEntityId].some((e) => !!e && old.states[e] !== this.hass.states[e]);
+  }
+
+  get orderEntityId(): string | undefined {
+    if (this._config?.show_order === false) return undefined;
+    return this._config?.order_entity || findOrderSensor(this.hass);
+  }
+
+  get unloadEntityId(): string | undefined {
+    if (this._config?.show_order === false) return undefined;
+    return this._config?.unload_entity || findUnloadSwitch(this.hass);
+  }
+
+  /** Turn Pantry Hub's Unload on or off. */
+  async toggleUnload(): Promise<void> {
+    const id = this.unloadEntityId;
+    if (!id || this._unloadBusy) return;
+    const on = this.hass.states[id]?.state === "on";
+    this._unloadBusy = true;
+    try {
+      await this.hass.callService("switch", on ? "turn_off" : "turn_on", { entity_id: id });
+      haptic("light");
+    } catch (err: any) {
+      this.show({ text: `Couldn't ${on ? "stop" : "start"} unloading: ${err?.message || err}`, tone: "error" });
+    } finally {
+      this._unloadBusy = false;
+    }
+  }
+
+  private renderOrder() {
+    const orderId = this.orderEntityId;
+    if (!orderId) return nothing;
+    const unloadId = this.unloadEntityId;
+    const unloadState = unloadId ? this.hass.states[unloadId] : undefined;
+    const unloading = unloadState?.state === "on";
+    const flow = orderFlow(this.hass.states[orderId], unloading);
+    if (!flow) return nothing;
+    const available = !!unloadState && unloadState.state !== "unavailable";
+    const toggle = unloadId
+      ? html`<button
+          class="unload ${unloading ? "on" : ""}"
+          role="switch"
+          aria-checked=${unloading ? "true" : "false"}
+          @click=${this.toggleUnload}
+          ?disabled=${!available || this._unloadBusy}
+          title=${available ? "Pantry Hub Unload: scan everything you put away" : "Pantry Hub isn't reachable"}
+        >
+          <ha-icon icon="mdi:basket-unfill"></ha-icon><span>Unload</span><span class="knob" aria-hidden="true"></span>
+        </button>`
+      : nothing;
+    return html`<section class="order" aria-label="Kroger order: ${flow.title}">
+      <div class="order-head">
+        <div class="order-title">
+          <span>${flow.title}</span>
+          ${flow.detail ? html`<span class="order-detail">${flow.detail}</span>` : nothing}
+        </div>
+        ${toggle}
+      </div>
+      <ol class="flow">
+        ${flow.steps.map(
+          (s) => html`<li class=${s.state} aria-current=${s.state === "current" ? "step" : "false"}>
+            <span class="dot" aria-hidden="true"></span><span class="label">${s.label}</span>
+          </li>`,
+        )}
+      </ol>
+    </section>`;
   }
 
   // ------------------------------------------------------------------
@@ -532,6 +606,7 @@ export class KrogerRestockCard extends LitElement {
     const rows = this.items.slice(0, config.rows ?? 10);
     return html`
       <ha-card .header=${config.title || undefined}>
+        ${this.renderOrder()}
         <div class="controls">
           ${scanner
             ? html`<button
@@ -785,6 +860,131 @@ export class KrogerRestockCard extends LitElement {
   static styles = css`
     ha-card {
       overflow: hidden;
+    }
+    .order {
+      padding: 12px 16px 4px;
+      border-bottom: 1px solid var(--divider-color);
+    }
+    .order-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .order-title {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      font-weight: 500;
+    }
+    .order-detail {
+      font-weight: 400;
+      font-size: 0.875em;
+      color: var(--secondary-text-color);
+    }
+    .unload {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      min-height: 44px;
+      padding: 0 8px 0 12px;
+      border-radius: 22px;
+      border: 1px solid var(--divider-color);
+      background: none;
+      color: var(--primary-text-color);
+      font: inherit;
+      cursor: pointer;
+    }
+    .unload .knob {
+      width: 36px;
+      height: 22px;
+      border-radius: 11px;
+      background: var(--disabled-color, #bdbdbd);
+      position: relative;
+      transition: background 0.15s;
+    }
+    .unload .knob::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .unload.on {
+      border-color: var(--primary-color);
+    }
+    .unload.on .knob {
+      background: var(--primary-color);
+    }
+    .unload.on .knob::after {
+      transform: translateX(14px);
+    }
+    .unload:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .flow {
+      list-style: none;
+      display: flex;
+      margin: 12px 0 8px;
+      padding: 0;
+    }
+    .flow li {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+      min-width: 0;
+      font-size: 0.75em;
+      color: var(--secondary-text-color);
+      text-align: center;
+    }
+    .flow li::before {
+      content: "";
+      position: absolute;
+      top: 6px;
+      right: 50%;
+      width: 100%;
+      height: 2px;
+      background: var(--divider-color);
+    }
+    .flow li:first-child::before {
+      display: none;
+    }
+    .flow li.done::before,
+    .flow li.current::before {
+      background: var(--primary-color);
+    }
+    .flow .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid var(--divider-color);
+      background: var(--card-background-color, #fff);
+      box-sizing: border-box;
+      position: relative;
+    }
+    .flow li.done .dot {
+      background: var(--primary-color);
+      border-color: var(--primary-color);
+    }
+    .flow li.current .dot {
+      border-color: var(--primary-color);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 25%, transparent);
+    }
+    .flow li.current {
+      color: var(--primary-text-color);
+      font-weight: 500;
+    }
+    .flow .label {
+      overflow-wrap: anywhere;
     }
     .controls {
       display: flex;

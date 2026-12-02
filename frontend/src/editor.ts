@@ -27,6 +27,11 @@ const SCHEMA = [
   { name: "show_input", selector: { boolean: {} } },
   { name: "show_actions", selector: { boolean: {} } },
   { name: "shortcut", selector: { text: {} } },
+  { name: "show_order", selector: { boolean: {} } },
+  {
+    name: "unload_entity",
+    selector: { entity: { domain: "switch" } },
+  },
 ];
 
 const LABELS: Record<string, string> = {
@@ -37,6 +42,8 @@ const LABELS: Record<string, string> = {
   show_input: "Show the text field (barcode, name or link)",
   show_actions: "Show − / + / undo buttons",
   shortcut: "iPhone Shortcut to run (optional, name)",
+  show_order: "Show the order progress at the top",
+  unload_entity: "Unload switch (Pantry Hub; found automatically)",
 };
 
 const HELPERS: Record<string, string> = {
@@ -55,7 +62,7 @@ export class KrogerRestockCardEditor extends LitElement {
 
   render() {
     if (!this.hass || !this._config) return nothing;
-    const data = { rows: 10, scanner: "auto", show_input: true, show_actions: true, ...this._config };
+    const data = { rows: 10, scanner: "auto", show_input: true, show_actions: true, show_order: true, ...this._config };
     return html`<ha-form
       .hass=${this.hass}
       .data=${data}
@@ -69,7 +76,7 @@ export class KrogerRestockCardEditor extends LitElement {
   private changed(ev: CustomEvent): void {
     ev.stopPropagation();
     const config = { ...ev.detail.value, type: `custom:${CARD_TYPE}` };
-    for (const key of ["title", "shortcut"]) if (!config[key]) delete config[key];
+    for (const key of ["title", "shortcut", "unload_entity"]) if (!config[key]) delete config[key];
     this.dispatchEvent(
       new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }),
     );

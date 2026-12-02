@@ -1169,6 +1169,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             "stock_level": product.stock_level,
             "images": [dict(i) for i in product.images],
             "image_url": largest_front_image(product.images) or product.image_url,
+            "temperature": product.temperature,
         }
         cache = {
             k: v

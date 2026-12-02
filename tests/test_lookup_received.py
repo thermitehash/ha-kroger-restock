@@ -119,6 +119,7 @@ async def test_lookup_returns_product_and_pictures_without_side_effects(
             },
         ],
         "image_url": "https://img.example/front-xl.jpg",
+        "temperature": None,
     }
     await hass.async_block_till_done()
     coordinator = setup_integration.runtime_data.coordinator
@@ -127,6 +128,17 @@ async def test_lookup_returns_product_and_pictures_without_side_effects(
     assert hass.states.get(TODO).state == todo_before
     assert scanned == [] and received == []  # no events
     assert coordinator.data.recent == []
+
+
+async def test_lookup_reports_kroger_temperature(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, fake_api: FakeKrogerApi
+) -> None:
+    """v0.18.4: "Refrigerated" / "Frozen" so Pantry Hub can skip tagging."""
+    payload = product_payload(EGGS_ID, "Large Brown Eggs")
+    payload["temperature"] = {"indicator": "Refrigerated", "heatSensitive": False}
+    fake_api.add(Product.from_api(payload))
+    result = await lookup(hass, product_id=EGGS_ID)
+    assert result["temperature"] == "Refrigerated"
 
 
 async def test_lookup_by_product_id(

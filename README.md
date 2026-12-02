@@ -404,6 +404,7 @@ size: 12 fl oz
 aisle: Aisle 7
 price: 7.99
 stock_level: HIGH
+temperature: Ambient        # Ambient | Refrigerated | Frozen (null if Kroger doesn't say)
 image_url: https://www.kroger.com/product/images/xlarge/front/0004900002891
 images:                     # best front picture first, largest first
   - {perspective: front, size: xlarge, url: https://…/xlarge/front/0004900002891}
@@ -794,7 +795,27 @@ scanner: auto             # auto | app | camera | off
 show_input: true          # text field: barcode, item name or product link
 show_actions: true        # − / + / Undo / Fix buttons
 shortcut: Grocery scan    # optional: a button that runs this iPhone Shortcut
+show_order: true          # order progress at the top (default on)
+order_entity: sensor.kroger_restock_kroger_order  # optional: found automatically
+unload_entity: switch.pantry_hub_unload           # optional: found automatically
 ```
+
+**Order progress (v0.18.4):** while an order is on its way, the top of the
+card shows where it is: **Placed → Shopping → Ready → Picked up → Put away**
+(delivery: *On the way → Delivered*), with the pickup window and item count.
+After pickup the last step, **Put away**, stays for 6 hours (and as long as
+Unload is on), with the number of items that weren't on your list. When
+[Pantry Hub](https://github.com/thermitehash/ha-apps) 0.4.8 or later is
+installed, an **Unload** switch sits next to it: it turns Pantry Hub's
+`switch.pantry_hub_unload` on or off, which puts the scanner station (and
+Pantry Hub's page) into Unload, so you can scan everything as you put it
+away. Without Pantry Hub there's no switch. The flow follows the
+[order sensor](#the-order-sensor), so it needs order tracking from emails;
+with no current order nothing is shown. Turn it off with `show_order: false`.
+
+| Ready for pickup (light) | Putting away, Unload on (dark) |
+| --- | --- |
+| ![Order ready for pickup](docs/screenshots/card-order-ready-light.png) | ![Putting away with Unload on](docs/screenshots/card-order-putaway-dark.png) |
 
 **Scan button:**
 
@@ -1282,6 +1303,7 @@ These come from Kroger's public API:
 | `product_id`, Notify on every scan, cart check | New in v0.11.0; tested in CI, not yet live |
 | `set_quantity`, to-do `×N` lowering, Undo +1 | New in v0.12.0; tested in CI, not yet live |
 | Restock scanner card: list, text field, row buttons | New in v0.13.0; unit tests plus a real-browser check (Chromium); not yet live |
+| Card order progress and Unload switch | New in v0.18.4; unit tests plus a real-browser check (Chromium) at 390 px, light and dark; not yet live |
 | Card's browser camera + built-in barcode reader | Tested in Chromium with a generated EAN-13 (fake camera); not yet on a phone |
 | Card using the Home Assistant app's own scanner | Not yet tested |
 | Card appears in Add card → By card (real Home Assistant frontend) | **Verified** (v0.13.1, Home Assistant 2026.10 in CI-like setup) |
