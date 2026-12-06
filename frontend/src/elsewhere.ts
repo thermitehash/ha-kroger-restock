@@ -1,7 +1,9 @@
 // Other stores for a barcode that isn't in the Kroger catalog: the product's
 // name (from free barcode databases, when found) and one link per store.
 // A link is the product's own page ("product") or the store's search
-// ("search"); the chip's icon says which.
+// ("search"); the chip's icon says which. Stores known to sell this exact
+// barcode are lit and listed first; the rest are dimmed (not hidden: the
+// store data is often incomplete). It isn't live stock.
 
 import { css, html, nothing } from "lit";
 
@@ -12,6 +14,8 @@ export interface StoreLink {
   /** What a search looks for: the barcode or the product's name. */
   query?: "barcode" | "name";
   url: string;
+  /** True: known to sell this barcode. False: not listed. Null: no store data. */
+  carried?: boolean | null;
 }
 
 export interface Elsewhere {
@@ -21,18 +25,40 @@ export interface Elsewhere {
   size?: string | null;
   /** Where the name came from, e.g. "Open Food Facts". */
   source?: string | null;
+  /** Store keys known to sell it; null when there's no store data. */
+  carried?: string[] | null;
   stores: StoreLink[];
 }
 
 /** One line saying what was found and what the links do. */
+function list(labels: string[]): string {
+  return labels.length < 3 ? labels.join(" and ") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+}
+
+/** Labels of the stores known to sell it, in the order shown. */
+export function carriedLabels(e: Elsewhere): string[] {
+  return e.stores.filter((s) => s.carried).map((s) => s.label);
+}
+
 export function elsewhereLine(e: Elsewhere): string {
+  const sold = carriedLabels(e);
+  if (e.name && sold.length) return `Not at Kroger. Found as “${e.name}”, sold at ${list(sold)}.`;
   if (e.name) return `Not at Kroger. Found as “${e.name}”${e.source ? ` (${e.source})` : ""}.`;
   return "Not at Kroger, and the barcode isn't in the free product databases.";
 }
 
 export function linkTitle(link: StoreLink): string {
-  if (link.kind === "product") return `Open the product page on ${link.label}`;
-  return `Search ${link.label} for the ${link.query === "name" ? "product name" : "barcode"}`;
+  const base =
+    link.kind === "product"
+      ? `Open the product page on ${link.label}`
+      : `Search ${link.label} for the ${link.query === "name" ? "product name" : "barcode"}`;
+  if (link.carried === true) return `${base} (sells this item)`;
+  if (link.carried === false) return `${base} (not known to sell it)`;
+  return base;
+}
+
+function carriedClass(link: StoreLink): string {
+  return link.carried === true ? "carried" : link.carried === false ? "dim" : "";
 }
 
 export function renderElsewhere(e: Elsewhere | null | undefined, compact = false) {
@@ -42,7 +68,7 @@ export function renderElsewhere(e: Elsewhere | null | undefined, compact = false
     <div class="stores" role="list" aria-label="Other stores">
       ${e.stores.map(
         (s) => html`<a
-          class="store ${s.kind}"
+          class="store ${s.kind} ${carriedClass(s)}"
           role="listitem"
           href=${s.url}
           target="_blank"
@@ -58,6 +84,9 @@ export function renderElsewhere(e: Elsewhere | null | undefined, compact = false
     ${compact
       ? nothing
       : html`<div class="legend">
+          ${e.stores.some((s) => s.carried != null)
+            ? html`<span class="key-carried">Highlighted</span> stores sell this item (not live stock) ·`
+            : nothing}
           <ha-icon icon="mdi:open-in-new"></ha-icon> product page ·
           <ha-icon icon="mdi:magnify"></ha-icon> store search, so check it's the same item
         </div>`}
@@ -94,6 +123,19 @@ export const elsewhereStyles = css`
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
+  }
+  .store.carried {
+    border-color: var(--primary-color);
+    background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
+    font-weight: 600;
+  }
+  .store.dim {
+    color: var(--secondary-text-color);
+    opacity: 0.7;
+  }
+  .key-carried {
+    color: var(--primary-color);
+    font-weight: 600;
   }
   .store:hover,
   .store:focus-visible {

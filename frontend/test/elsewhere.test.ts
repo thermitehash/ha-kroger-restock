@@ -10,12 +10,13 @@ const named: Elsewhere = {
   upc: "049000028911",
   name: "Diet Coke Soda Soft Drink, 12 fl oz, 12 Pack",
   source: "UPCitemdb",
+  carried: ["target", "walmart", "amazon"],
   stores: [
-    { store: "target", label: "Target", kind: "search", query: "barcode", url: "https://www.target.com/s?searchTerm=049000028911" },
-    { store: "walmart", label: "Walmart", kind: "search", query: "name", url: "https://www.walmart.com/search?q=Diet+Coke" },
-    { store: "amazon", label: "Amazon", kind: "product", url: "https://www.amazon.com/dp/B00HZYDYYI" },
-    { store: "cvs", label: "CVS", kind: "search", query: "barcode", url: "https://www.cvs.com/search?searchTerm=049000028911" },
-    { store: "walgreens", label: "Walgreens", kind: "search", query: "name", url: "https://www.walgreens.com/search/results.jsp?Ntt=Diet+Coke" },
+    { store: "target", label: "Target", kind: "search", query: "barcode", carried: true, url: "https://www.target.com/s?searchTerm=049000028911" },
+    { store: "walmart", label: "Walmart", kind: "search", query: "name", carried: true, url: "https://www.walmart.com/search?q=Diet+Coke" },
+    { store: "amazon", label: "Amazon", kind: "product", carried: true, url: "https://www.amazon.com/dp/B00HZYDYYI" },
+    { store: "cvs", label: "CVS", kind: "search", query: "barcode", carried: false, url: "https://www.cvs.com/search?searchTerm=049000028911" },
+    { store: "walgreens", label: "Walgreens", kind: "search", query: "name", carried: false, url: "https://www.walgreens.com/search/results.jsp?Ntt=Diet+Coke" },
   ],
 };
 
@@ -52,11 +53,17 @@ beforeEach(() => {
 
 describe("other stores", () => {
   it("describes what was found", () => {
-    expect(elsewhereLine(named)).toBe("Not at Kroger. Found as “Diet Coke Soda Soft Drink, 12 fl oz, 12 Pack” (UPCitemdb).");
-    expect(elsewhereLine({ ...named, name: null })).toContain("isn't in the free product databases");
-    expect(linkTitle(named.stores[0])).toBe("Search Target for the barcode");
-    expect(linkTitle(named.stores[1])).toBe("Search Walmart for the product name");
-    expect(linkTitle(named.stores[2])).toBe("Open the product page on Amazon");
+    expect(elsewhereLine(named)).toBe(
+      "Not at Kroger. Found as “Diet Coke Soda Soft Drink, 12 fl oz, 12 Pack”, sold at Target, Walmart and Amazon.",
+    );
+    const unknownStores = { ...named, carried: null, stores: named.stores.map((s) => ({ ...s, carried: null })) };
+    expect(elsewhereLine(unknownStores)).toBe("Not at Kroger. Found as “Diet Coke Soda Soft Drink, 12 fl oz, 12 Pack” (UPCitemdb).");
+    expect(elsewhereLine({ ...unknownStores, name: null })).toContain("isn't in the free product databases");
+    expect(linkTitle(named.stores[0])).toBe("Search Target for the barcode (sells this item)");
+    expect(linkTitle(named.stores[1])).toBe("Search Walmart for the product name (sells this item)");
+    expect(linkTitle(named.stores[2])).toBe("Open the product page on Amazon (sells this item)");
+    expect(linkTitle(named.stores[3])).toBe("Search CVS for the barcode (not known to sell it)");
+    expect(linkTitle(unknownStores.stores[0])).toBe("Search Target for the barcode");
   });
 
   it("shows store links on an unmatched row, opening in a new tab", async () => {
@@ -67,6 +74,20 @@ describe("other stores", () => {
     expect(links[2].classList.contains("product")).toBe(true);
     expect(links[0].classList.contains("search")).toBe(true);
     expect(links.every((a) => a.target === "_blank" && a.rel === "noopener noreferrer")).toBe(true);
+    // Stores that sell it are lit; the rest are dimmed, not hidden.
+    expect(links.map((a) => (a.classList.contains("carried") ? "lit" : a.classList.contains("dim") ? "dim" : "-"))).toEqual([
+      "lit",
+      "lit",
+      "lit",
+      "dim",
+      "dim",
+    ]);
+  });
+
+  it("neither lights nor dims without store data", async () => {
+    const card = await mount([row({ elsewhere: { ...named, carried: null, stores: named.stores.map((s) => ({ ...s, carried: null })) } })]);
+    const links = [...card.shadowRoot!.querySelectorAll("a.store")];
+    expect(links.some((a) => a.classList.contains("carried") || a.classList.contains("dim"))).toBe(false);
   });
 
   it("shows nothing for matched rows", async () => {
@@ -84,6 +105,7 @@ describe("other stores", () => {
     expect(root.querySelector(".elsewhere-line")?.textContent).toContain("Found as “Diet Coke");
     expect(root.querySelectorAll("a.store")).toHaveLength(5);
     expect(root.querySelector(".legend")?.textContent).toContain("product page");
+    expect(root.querySelector(".legend")?.textContent).toContain("stores sell this item (not live stock)");
     // The search starts from the found name.
     expect((root.querySelector("input") as HTMLInputElement).value).toBe(named.name);
   });

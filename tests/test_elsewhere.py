@@ -22,6 +22,7 @@ from custom_components.kroger_restock.elsewhere import (
     ProductInfo,
     async_lookup,
     barcode_for_lookup,
+    carried_by,
     display_name,
     parse_open_facts,
     parse_upcitemdb,
@@ -51,7 +52,9 @@ UPCITEMDB_DIET_COKE = {
                     "merchant": "Target",
                     "domain": "target.com",
                     "link": "https://www.upcitemdb.com/norob/alink/?id=x",
-                }
+                },
+                {"merchant": "Wal-Mart.com", "domain": "walmart.com", "link": "x"},
+                {"merchant": "Staples", "domain": "staples.com", "link": "x"},
             ],
             "asin": "B00HZYDYYI",
         }
@@ -63,6 +66,7 @@ DIET_COKE = ProductInfo(
     brand="Diet Coke",
     source="UPCitemdb",
     asin="B00HZYDYYI",
+    carried=("target", "walmart", "amazon"),
 )
 
 
@@ -95,6 +99,8 @@ def test_links_without_a_name_search_every_store_for_the_barcode() -> None:
     ]
     assert all(link["kind"] == "search" for link in links)
     assert all(link["query"] == "barcode" for link in links)
+    # No store data: nothing lit, nothing dimmed.
+    assert all(link["carried"] is None for link in links)
     stores = by_store(links)
     assert stores["target"]["url"] == f"https://www.target.com/s?searchTerm={UPC}"
     assert stores["walmart"]["url"] == f"https://www.walmart.com/search?q={UPC}"
@@ -114,7 +120,10 @@ def test_links_with_a_name() -> None:
         "label": "Amazon",
         "kind": "product",
         "url": "https://www.amazon.com/dp/B00HZYDYYI",
+        "carried": True,
     }
+    assert stores["walmart"]["carried"] is True
+    assert stores["cvs"]["carried"] is False
     # Target and CVS find products by barcode; the rest search by name.
     assert stores["target"]["query"] == "barcode"
     assert stores["cvs"]["query"] == "barcode"
@@ -124,6 +133,33 @@ def test_links_with_a_name() -> None:
         "Diet+Coke+Soda+Soft+Drink%2C+12+fl+oz%2C+12+Pack"
     )
     assert stores["walgreens"]["query"] == "name"
+
+
+def test_carried_stores_come_first() -> None:
+    info = ProductInfo(name="Tylenol", carried=("walgreens", "cvs"))
+    links = store_links(UPC, info)
+    assert [(link["label"], link["carried"]) for link in links] == [
+        ("CVS", True),
+        ("Walgreens", True),
+        ("Target", False),
+        ("Walmart", False),
+        ("Amazon", False),
+    ]
+    assert suggestions(UPC, info)["carried"] == ["walgreens", "cvs"]
+    assert suggestions(UPC, None)["carried"] is None
+
+
+def test_carried_by_reads_offer_domains() -> None:
+    offers = [
+        {"domain": "www.Target.com"},
+        {"domain": "cvs.com"},
+        {"domain": "groupon"},
+        "junk",
+        {"merchant": "no domain"},
+    ]
+    assert carried_by(offers, None) == ("target", "cvs")
+    assert carried_by(None, "B00HZYDYYI") == ("amazon",)
+    assert carried_by([], None) == ()
 
 
 def test_name_and_size_in_searches() -> None:
@@ -162,6 +198,8 @@ def test_parse_upcitemdb() -> None:
     assert parse_upcitemdb({"code": "TOO_FAST"}) is None
     bad_asin = {"code": "OK", "items": [{"title": "X", "asin": "not an asin"}]}
     assert parse_upcitemdb(bad_asin).asin is None
+    # UPCitemdb knew the product but listed none of our stores.
+    assert parse_upcitemdb(bad_asin).carried == ()
 
 
 async def test_lookup_merges_open_facts_and_upcitemdb(
@@ -181,6 +219,7 @@ async def test_lookup_merges_open_facts_and_upcitemdb(
         brand="Coca-Cola",
         source="Open Food Facts",
         asin="B00HZYDYYI",
+        carried=("target", "walmart", "amazon"),
     )
 
 
@@ -357,21 +396,31 @@ async def test_scan_push_is_replaced_with_store_buttons(
     assert first.data["message"] == f"? Unknown code {UPC}"
     assert second.data["message"] == (
         "? Not at Kroger: Diet Coke Soda Soft Drink, 12 fl oz, 12 Pack"
-        " · try Target, Walmart, Amazon, CVS, Walgreens"
+        " · sold at Target, Walmart, Amazon"
     )
     # Same tag: the second replaces the first on the phone.
     assert second.data["data"]["tag"] == first.data["data"]["tag"]
     actions = second.data["data"]["actions"]
-    assert [a["title"] for a in actions] == [
-        "Target",
-        "Walmart",
-        "Amazon",
-        "CVS",
-        "Walgreens",
-    ]
+    # Only the stores known to sell it.
+    assert [a["title"] for a in actions] == ["Target", "Walmart", "Amazon"]
     assert all(
         a["action"] == "URI" and a["uri"].startswith("https://") for a in actions
     )
+
+
+async def test_push_offers_every_store_without_store_data(
+    hass: HomeAssistant,
+    notified: list[ServiceCall],
+    elsewhere_db: FakeBarcodeDatabases,
+) -> None:
+    elsewhere_db.known[UPC] = ProductInfo(name="Diet Coke", source="Open Food Facts")
+    await scan(hass, upc=UPC)
+    await hass.async_block_till_done()
+    second = notified[1]
+    assert second.data["message"] == (
+        "? Not at Kroger: Diet Coke · try Target, Walmart, Amazon, CVS, Walgreens"
+    )
+    assert len(second.data["data"]["actions"]) == 5
 
 
 async def test_no_second_push_when_nobody_knows_it(

@@ -38,6 +38,13 @@ Decisions made while building, each with a one-line reason. Newest first.
   house). Off still shows the store links, as barcode searches.
 - **No prices or stock**: none of the five stores offers them without a
   business key, and UPCitemdb's prices were years old (2020 for Target).
+- **"Sold at" lights stores up; it doesn't hide the rest** (Heather asked
+  "light up or only show"). A store is lit when UPCitemdb's offers list its
+  domain (or, for Amazon, there's an ASIN), whatever the offer's age.
+  Unlisted stores are dimmed but kept: the offer list is often incomplete,
+  and Open Food Facts-only names carry no store data at all (then nothing is
+  lit or dimmed). Lit stores are listed first. The push, being small, gets
+  buttons only for lit stores when there are any.
 
 ## v0.18.4: order progress on the card, Kroger temperature
 

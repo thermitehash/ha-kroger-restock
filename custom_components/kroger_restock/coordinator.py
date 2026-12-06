@@ -1966,7 +1966,11 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             return
         stores = item.elsewhere.get("stores") or []
         text = f"? Not at Kroger: {item.name}"
-        if stores:
+        if carried := [s for s in stores if s.get("carried")]:
+            # Only the stores known to sell it get buttons.
+            stores = carried
+            text += " · sold at " + ", ".join(s["label"] for s in stores)
+        elif stores:
             text += " · try " + ", ".join(s["label"] for s in stores)
         actions = [
             {"action": "URI", "title": s["label"], "uri": s["url"]} for s in stores

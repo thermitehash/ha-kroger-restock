@@ -232,9 +232,16 @@ buy it:
 | Walmart | 🔍 Search for the **name** | Walmart's search finds nothing for a barcode (checked) |
 | Walgreens | 🔍 Search for the **name** | Walgreens's site blocked our check, so the name is the safer search |
 
+**Stores that sell it are highlighted.** UPCitemdb lists which stores have
+sold that exact barcode; those chips are lit and listed first, and the rest
+are dimmed, not hidden (the list is often incomplete, and Open Food Facts has
+no store data, in which case nothing is lit or dimmed). The "Not at Kroger"
+push then has buttons only for those stores ("sold at Target, Walmart and
+Amazon"). It isn't live stock: none of these stores offers stock or prices
+without a business API key.
+
 When no database knows the barcode, every store searches for the barcode.
-A search may show similar items, so check it's the same product. There's no
-price or stock: none of these stores offers that without a business API key.
+A search may show similar items, so check it's the same product.
 
 Turn the lookup off in **Configure → Settings → Name unknown barcodes and
 suggest other stores**; the store links still show, as barcode searches.
@@ -327,10 +334,12 @@ elsewhere:
   upc: "049000028911"
   name: null            # filled in on the item once a database names it
   source: null          # e.g. Open Food Facts, UPCitemdb
-  stores:
-    - {store: target, label: Target, kind: search, query: barcode, url: "https://www.target.com/s?searchTerm=049000028911"}
-    - {store: walmart, label: Walmart, kind: search, query: barcode, url: "..."}
+  carried: null          # on the item: store keys known to sell it, e.g. [target, walmart, amazon]
+  stores:               # stores known to sell it first
+    - {store: target, label: Target, kind: search, query: barcode, carried: null, url: "https://www.target.com/s?searchTerm=049000028911"}
+    - {store: walmart, label: Walmart, kind: search, query: barcode, carried: null, url: "..."}
     # amazon, cvs, walgreens; kind: product = the product's own page
+    # carried: true (sells it), false (not listed), null (no store data)
 ```
 
 A scan ignored by the debounce returns `{result: duplicate, debounced: true}`.
@@ -1021,7 +1030,7 @@ notification targets:
 | --- | --- |
 | Added and pushed | ✓ In cart: *name size* · *aisle* |
 | Out of stock | ⏳ Waiting on stock: *name* |
-| Unknown barcode | ? Unknown code *code*, replaced a few seconds later by ? Not at Kroger: *name* · try Target, Walmart, … when the product is found |
+| Unknown barcode | ? Unknown code *code*, replaced a few seconds later by ? Not at Kroger: *name* · sold at Target, Walmart (the stores known to sell it), or · try Target, Walmart, … (all five) when there's no store data |
 | Already on the list | ↺ Already on list (qty N): *name* |
 | Needs you to pick | • Needs review: *what you typed* |
 | QR code / not a product | ⊘ Ignored: aim at the barcode |
@@ -1029,8 +1038,9 @@ notification targets:
 They share one notification tag, so rapid scans replace each other instead
 of piling up. With no notification targets set, nothing is sent.
 
-The "Not at Kroger" push has one button per store (Android shows the first
-three: Target, Walmart, Amazon); each opens that store's link.
+The "Not at Kroger" push has one button per store it's sold at, or per store
+when that isn't known (Android shows the first three); each opens that
+store's link.
 
 The "Already on list" push has an **Undo +1** button (Undo +N for a larger
 quantity). It sets the quantity back; if those units were already pushed,
