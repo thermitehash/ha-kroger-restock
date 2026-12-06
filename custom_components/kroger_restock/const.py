@@ -29,6 +29,9 @@ CONF_ORDER_DAYS: Final = "order_days"
 CONF_LEAD_TIME_DAYS: Final = "lead_time_days"
 CONF_NOTIFY_TARGETS: Final = "notify_targets"
 CONF_NOTIFY_SCANS: Final = "notify_scans"
+# Look up unmatched barcodes in free outside databases (name + store links).
+CONF_LOOKUP_ELSEWHERE: Final = "lookup_elsewhere"
+DEFAULT_LOOKUP_ELSEWHERE: Final = True
 CONF_CART_CHECK: Final = "cart_check"
 CONF_CART_CHECK_HOURS: Final = "cart_check_hours_before"
 CONF_CART_CHECK_DAY: Final = "cart_check_day"

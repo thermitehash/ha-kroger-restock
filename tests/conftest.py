@@ -24,7 +24,7 @@ from custom_components.kroger_restock.const import (
     DOMAIN,
 )
 
-from .helpers import LOCATION_ID, FakeKrogerApi
+from .helpers import LOCATION_ID, FakeBarcodeDatabases, FakeKrogerApi
 
 CLIENT_ID = "test-client-id"
 CLIENT_SECRET = "test-client-secret"
@@ -33,6 +33,17 @@ CLIENT_SECRET = "test-client-secret"
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Enable custom integrations in all tests."""
+
+
+@pytest.fixture(autouse=True)
+def elsewhere_db() -> Generator[FakeBarcodeDatabases]:
+    """Outside barcode databases (elsewhere.py). Tests never reach the network."""
+    fake = FakeBarcodeDatabases()
+    with patch(
+        "custom_components.kroger_restock.elsewhere.async_lookup",
+        side_effect=fake.lookup,
+    ):
+        yield fake
 
 
 @pytest.fixture

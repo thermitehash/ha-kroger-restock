@@ -85,6 +85,9 @@ class ListItem:
     # row (several products picked for one Tandoor food). Removing that row
     # removes its lines from the list.
     group: str | None = None
+    # A barcode not in the Kroger catalog: the product's name from outside
+    # barcode databases, if found, and links to other stores (elsewhere.py).
+    elsewhere: dict[str, Any] | None = None
 
     @property
     def active(self) -> bool:

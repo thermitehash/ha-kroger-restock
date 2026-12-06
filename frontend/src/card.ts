@@ -4,6 +4,7 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import "./camera";
 import type { RestockCameraScanner } from "./camera";
+import { elsewhereStyles, renderElsewhere, type Elsewhere } from "./elsewhere";
 import "./fix-dialog";
 import type { Candidate, Need, RestockFixDialog } from "./fix-dialog";
 import "./pantry-dialog";
@@ -79,6 +80,8 @@ export interface RecentItem {
   lines?: Array<{ item_id: string; name: string; size?: string | null; quantity: number; status: string }> | null;
   /** Kroger Restock already put this in the cart; a Tandoor need waits. */
   already_in_cart?: AlreadyInCart | null;
+  /** Not in the Kroger catalog: the product's name and other stores. */
+  elsewhere?: Elsewhere | null;
 }
 
 const PANTRY_MODES: Record<string, PantryMode> = {
@@ -759,6 +762,7 @@ export class KrogerRestockCard extends LitElement {
         <div class="sub">
           ${item.status_text ?? item.status}${item.at ? html` · ${relativeTime(item.at)}` : nothing}
         </div>
+        ${item.status === "unmatched" ? renderElsewhere(item.elsewhere, true) : nothing}
         ${t
           ? html`<div class="tandoor">
               <span class="chip">Tandoor</span>${t.note ? html`<span class="note">${t.note}</span>` : nothing}${t.checked
@@ -857,7 +861,9 @@ export class KrogerRestockCard extends LitElement {
     </li>`;
   }
 
-  static styles = css`
+  static styles = [
+    elsewhereStyles,
+    css`
     ha-card {
       overflow: hidden;
     }
@@ -1318,7 +1324,8 @@ export class KrogerRestockCard extends LitElement {
     .actions button:disabled {
       opacity: 0.5;
     }
-  `;
+  `,
+  ];
 }
 
 /** The first "Recently scanned" sensor of this integration. */
