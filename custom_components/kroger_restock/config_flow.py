@@ -51,6 +51,7 @@ from .const import (
     CONF_LOCATION_ADDRESS,
     CONF_LOCATION_ID,
     CONF_LOCATION_NAME,
+    CONF_LOOKUP_ELSEWHERE,
     CONF_MODALITY,
     CONF_NOTIFY_ORDERS,
     CONF_NOTIFY_SCANS,
@@ -74,6 +75,7 @@ from .const import (
     DEFAULT_GIVE_UP_DAYS,
     DEFAULT_GROCY_URL,
     DEFAULT_LEAD_TIME_DAYS,
+    DEFAULT_LOOKUP_ELSEWHERE,
     DEFAULT_MODALITY,
     DEFAULT_NOTIFY_ORDERS,
     DEFAULT_PAPER_WIDTH,
@@ -451,6 +453,10 @@ class KrogerRestockOptionsFlow(OptionsFlowWithReload):
                 ),
                 vol.Required(
                     CONF_NOTIFY_SCANS, default=self._get(CONF_NOTIFY_SCANS, False)
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_LOOKUP_ELSEWHERE,
+                    default=self._get(CONF_LOOKUP_ELSEWHERE, DEFAULT_LOOKUP_ELSEWHERE),
                 ): BooleanSelector(),
             }
         )

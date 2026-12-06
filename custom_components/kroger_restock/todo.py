@@ -79,6 +79,8 @@ def status_line(item: ListItem, push_date: date | None = None) -> str:
                 text += f" · {len(item.candidates)} possible matches"
         case ItemStatus.UNMATCHED:
             text = "Not found in the Kroger catalog · tap Fix in the scanner card"
+            if item.elsewhere:
+                text += " (other stores listed there)"
         case ItemStatus.PUSHING:
             text = "Adding to cart…"
         case ItemStatus.CHECK_CART:

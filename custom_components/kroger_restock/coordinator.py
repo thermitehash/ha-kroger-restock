@@ -21,10 +21,12 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from . import elsewhere
 from .aisles import locate
 from .api import (
     CartItem,
@@ -57,6 +59,7 @@ from .const import (
     CONF_LOCATION_ADDRESS,
     CONF_LOCATION_ID,
     CONF_LOCATION_NAME,
+    CONF_LOOKUP_ELSEWHERE,
     CONF_MODALITY,
     CONF_NOTIFY_SCANS,
     CONF_NOTIFY_TARGETS,
@@ -66,6 +69,7 @@ from .const import (
     DEFAULT_DEBOUNCE_SECONDS,
     DEFAULT_GIVE_UP_DAYS,
     DEFAULT_LEAD_TIME_DAYS,
+    DEFAULT_LOOKUP_ELSEWHERE,
     DEFAULT_MODALITY,
     DEFAULT_STOCK_CHECK_HOURS,
     DOMAIN,
@@ -228,6 +232,8 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         self._recent_scans: dict[str, float] = {}
         self._product_cache: dict[str, tuple[float, Product | None]] = {}
         self._miss_cache: dict[str, float] = {}
+        # Outside barcode lookups (elsewhere.py), by code, for this run.
+        self._elsewhere_cache: dict[str, elsewhere.ProductInfo | None] = {}
         self._unsubs: list[CALLBACK_TYPE] = []
         self._needs_revalidation = False
         self._last_ignored_notice = float("-inf")
@@ -1311,6 +1317,15 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         )
 
     @property
+    def lookup_elsewhere(self) -> bool:
+        """Name unmatched barcodes from free outside databases (on by default)."""
+        return bool(
+            entry_option(
+                self.config_entry, CONF_LOOKUP_ELSEWHERE, DEFAULT_LOOKUP_ELSEWHERE
+            )
+        )
+
+    @property
     def notify_scans(self) -> bool:
         """Send a short push for every scan (off by default)."""
         return bool(entry_option(self.config_entry, CONF_NOTIFY_SCANS, False))
@@ -1668,6 +1683,8 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             response["already_in_cart"] = True
         if item.candidates:
             response["candidates"] = item.candidates
+        if item.elsewhere and item.status == ItemStatus.UNMATCHED:
+            response["elsewhere"] = item.elsewhere
         if outcome.error:
             response["error"] = outcome.error
         if outcome.added:
@@ -1766,6 +1783,16 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
         self._fire(outcome, source)
         response = self._response(outcome, already_in_cart)
         self._notify_scan(response)
+        if (
+            outcome.result == ScanResult.UNMATCHED
+            and outcome.item.raw_code
+            and self.lookup_elsewhere
+        ):
+            self.config_entry.async_create_task(
+                self.hass,
+                self._async_find_elsewhere(outcome.item.id, outcome.item.raw_code),
+                "kroger_restock other stores",
+            )
         return response
 
     def _remember(self, outcome: ProcessOutcome, source: ItemSource) -> None:
@@ -1892,6 +1919,66 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             "kroger_restock scan notice",
         )
 
+    async def _async_find_elsewhere(self, item_id: str, code: str) -> None:
+        """Name an unmatched barcode and point at other stores.
+
+        Runs after the scan has answered. Sets the item's ``elsewhere`` links,
+        names the item if it was only its barcode, offers Kroger products
+        with that name in Fix, and replaces the scan push with the links.
+        """
+        if code in self._elsewhere_cache:
+            info = self._elsewhere_cache[code]
+        else:
+            info = await elsewhere.async_lookup(
+                async_get_clientsession(self.hass),
+                code,
+                elsewhere.USER_AGENT,
+            )
+            self._elsewhere_cache[code] = info
+        if info is None:
+            return
+        upc = elsewhere.barcode_for_lookup(code)
+        found = elsewhere.display_name(info)
+        results: list[Product] = []
+        try:
+            results = await self._search(found)
+        except HomeAssistantError:  # suggestions are best effort
+            _LOGGER.debug("Kroger search for %r failed", found, exc_info=True)
+        async with self._lock:
+            item = next((i for i in self.data.items if i.id == item_id), None)
+            if item is None or item.status != ItemStatus.UNMATCHED:
+                return
+            item.elsewhere = elsewhere.suggestions(upc, info)
+            if item.name == code:
+                item.name = found
+                if info.size and not item.size:
+                    item.size = info.size
+            if results and not item.candidates:
+                item.candidates = _candidates(
+                    plausible_matches(found, results) or results, found
+                )
+            self._changed()
+        self._notify_elsewhere(item)
+
+    def _notify_elsewhere(self, item: ListItem) -> None:
+        """Replace the "Unknown code" push with the product and store links."""
+        if not self.notify_scans or not self.notify_targets or not item.elsewhere:
+            return
+        stores = item.elsewhere.get("stores") or []
+        text = f"? Not at Kroger: {item.name}"
+        if stores:
+            text += " · try " + ", ".join(s["label"] for s in stores)
+        actions = [
+            {"action": "URI", "title": s["label"], "uri": s["url"]} for s in stores
+        ]
+        self.config_entry.async_create_task(
+            self.hass,
+            self._async_notify(
+                None, text, actions, data={"tag": SCAN_NOTIFICATION_TAG}
+            ),
+            "kroger_restock other stores notice",
+        )
+
     async def _process_scan(
         self, normalized: Any, digits: str, quantity: int, source: ItemSource
     ) -> ProcessOutcome:
@@ -1923,6 +2010,11 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                 source=source,
                 quantity=quantity,
                 raw_code=digits,
+                # Store searches by barcode right away; named in the background.
+                elsewhere=elsewhere.suggestions(
+                    elsewhere.barcode_for_lookup(digits),
+                    self._elsewhere_cache.get(digits),
+                ),
             )
             self.data.items.append(item)
             return ProcessOutcome(ScanResult.UNMATCHED, item)

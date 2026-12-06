@@ -1,6 +1,6 @@
 # Privacy policy: Kroger Restock
 
-**Effective date: 29 November 2026**
+**Effective date: 6 December 2026**
 
 This policy covers **Kroger Restock**, the Home Assistant integration in this
 repository (`custom_components/kroger_restock/`), including its dashboard
@@ -121,6 +121,17 @@ it, see your order history or place orders.
 - Food names are sent to Kroger as product searches (like typing them in the
   card), and a pantry product's barcode is looked up at Kroger, under your
   Kroger account.
+- **Barcode databases** (on by default; Configure → Settings → Name unknown
+  barcodes and suggest other stores). When a scanned barcode isn't in the
+  Kroger catalog, Kroger Restock sends **only that barcode number** to Open
+  Food Facts, Open Beauty Facts and Open Products Facts (run by the Open Food
+  Facts association) and to UPCitemdb, to learn the product's name. No
+  account, key, name or other information goes with it; those services see
+  your Home Assistant's internet address, as for any web request. Their own
+  privacy policies apply. Turn it off and nothing is sent.
+- **Other store links.** The links to Target, Walmart, Amazon, CVS and
+  Walgreens are plain links. Nothing is sent to those stores unless you tap
+  one, and then your browser opens their site like any link.
 - **Phone notifications.** Kroger Restock's notifications go to the
   notification services you choose in its settings. For the Home Assistant
   phone app, they're delivered through Home Assistant's push notification

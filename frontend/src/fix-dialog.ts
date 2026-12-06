@@ -4,6 +4,7 @@
 // page's Home Assistant theme variables.
 
 import { LitElement, css, html, nothing } from "lit";
+import { elsewhereStyles, renderElsewhere, type Elsewhere } from "./elsewhere";
 import type { ScanResponse } from "./text";
 
 export interface Candidate {
@@ -62,6 +63,8 @@ export interface FixItem {
     need?: Need | null;
     usual?: { text: string; picks: Candidate[] } | null;
   } | null;
+  /** Not in the Kroger catalog: the product's name and other stores. */
+  elsewhere?: Elsewhere | null;
 }
 
 export type CallService = (service: string, data: Record<string, unknown>) => Promise<ScanResponse & Record<string, any>>;
@@ -348,6 +351,7 @@ export class RestockFixDialog extends LitElement {
                     : "No matches yet. Search by name."}
               </div>`}
         </div>
+        ${item.status === "unmatched" ? renderElsewhere(item.elsewhere) : nothing}
         <div class="confirm-row">
           <button class="use" @click=${this.confirm} ?disabled=${this.busy || !this.picked.length}>
             ${this.addLabel()}
@@ -416,7 +420,9 @@ export class RestockFixDialog extends LitElement {
     </div>`;
   }
 
-  static styles = css`
+  static styles = [
+    elsewhereStyles,
+    css`
     .qty {
       display: flex;
       flex-wrap: wrap;
@@ -682,6 +688,10 @@ export class RestockFixDialog extends LitElement {
     .confirm-row {
       padding: 8px 16px 0;
     }
+    .elsewhere {
+      padding: 8px 16px 0;
+      margin-top: 0;
+    }
     .confirm-row .use {
       width: 100%;
       min-height: 44px;
@@ -738,7 +748,8 @@ export class RestockFixDialog extends LitElement {
       color: var(--secondary-text-color, #727272);
       white-space: nowrap;
     }
-  `;
+  `,
+  ];
 }
 
 if (!customElements.get("kroger-restock-fix")) {

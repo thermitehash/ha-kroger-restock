@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -161,3 +162,19 @@ class FakeKrogerApi:
 
 
 __all__ = ["FakeKrogerApi", "KrogerAuthError", "make_product", "product_payload"]
+
+
+class FakeBarcodeDatabases:
+    """Stand-in for elsewhere.async_lookup: code -> ProductInfo."""
+
+    def __init__(self) -> None:
+        self.known: dict[str, Any] = {}
+        self.calls: list[str] = []
+        # Set to hold lookups until the event is set (a slow network).
+        self.gate: asyncio.Event | None = None
+
+    async def lookup(self, _session: Any, digits: str, _agent: str) -> Any:
+        self.calls.append(digits)
+        if self.gate is not None:
+            await self.gate.wait()
+        return self.known.get(digits)

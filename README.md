@@ -207,6 +207,38 @@ number system and/or check digit: they're expanded to UPC-A, the check digit
 is computed, and then they're normalized as usual (the plain code is still
 tried last).
 
+### Barcodes Kroger doesn't carry
+
+A barcode that isn't in the Kroger catalog stays on the list as **not
+found**. Kroger Restock then tries to find out what it is, and where else to
+buy it:
+
+1. **It names the product** from free barcode databases that need no account
+   or API key: [Open Food Facts](https://world.openfoodfacts.org) (then its
+   sister sites Open Beauty Facts and Open Products Facts) and
+   [UPCitemdb](https://www.upcitemdb.com)'s free lookup (100 a day per home).
+   Only the barcode number is sent. The item is renamed from the barcode to
+   the product's name, and Kroger products with that name are offered in
+   **Fix**.
+2. **It links to other stores**: Target, Walmart, Amazon, CVS and Walgreens,
+   on the card's row and in Fix. Each link is one of two kinds, and the
+   chip's icon says which:
+
+| Store | Link | Why |
+| --- | --- | --- |
+| Amazon | ↗ **Product page** when UPCitemdb knows the Amazon ASIN, else 🔍 search for the name | The ASIN gives the exact page |
+| Target | 🔍 Search for the **barcode** | Target's search finds products by barcode (checked) |
+| CVS | 🔍 Search for the **barcode** | CVS's search finds products by barcode (checked) |
+| Walmart | 🔍 Search for the **name** | Walmart's search finds nothing for a barcode (checked) |
+| Walgreens | 🔍 Search for the **name** | Walgreens's site blocked our check, so the name is the safer search |
+
+When no database knows the barcode, every store searches for the barcode.
+A search may show similar items, so check it's the same product. There's no
+price or stock: none of these stores offers that without a business API key.
+
+Turn the lookup off in **Configure → Settings → Name unknown barcodes and
+suggest other stores**; the store links still show, as barcode searches.
+
 ### Store locations (aisles)
 
 Kroger's aisle *number* isn't always an aisle. An item at a checkout lane can
@@ -284,6 +316,21 @@ product_id: "0004900002891"
 stock_level: HIGH
 image_url: https://...
 pushed: true           # false if the cart push failed (it is retried on sync)
+```
+
+An `unmatched` barcode also returns `elsewhere`, the
+[other-store links](#barcodes-kroger-doesnt-carry), straight away (the name
+lookup finishes a few seconds later, on the item):
+
+```yaml
+elsewhere:
+  upc: "049000028911"
+  name: null            # filled in on the item once a database names it
+  source: null          # e.g. Open Food Facts, UPCitemdb
+  stores:
+    - {store: target, label: Target, kind: search, query: barcode, url: "https://www.target.com/s?searchTerm=049000028911"}
+    - {store: walmart, label: Walmart, kind: search, query: barcode, url: "..."}
+    # amazon, cvs, walgreens; kind: product = the product's own page
 ```
 
 A scan ignored by the debounce returns `{result: duplicate, debounced: true}`.
@@ -853,13 +900,21 @@ status and aisle, and how long ago it was added:
   cart if it's in stock, and a barcode fix is remembered for the next scan.
   Not the right ones? Search by name in the same pop-up. **Remove item** is
   there too. (On a phone it opens as a sheet from the bottom.)
+- **Other stores** on items Kroger doesn't carry: links to Target, Walmart,
+  Amazon, CVS and Walgreens, and in Fix the name it was found as. See
+  [Barcodes Kroger doesn't carry](#barcodes-kroger-doesnt-carry).
+
+| Not at Kroger: other stores (light) | In Fix (dark) |
+| --- | --- |
+| ![Other stores on unmatched rows](docs/screenshots/card-other-stores-light.png) | ![Other stores in the Fix pop-up](docs/screenshots/fix-other-stores-dark.png) |
 
 **The "Recently scanned" sensor** feeds the card and works on its own: its
 state is the newest item and its `items` attribute lists the last 25 (name,
 size, quantity, status, `status_text`, aisle, result, `at`, `added`,
 `can_undo`, `item_id`, and for items that need review `candidates`: up to 5
 closest matches with `product_id`, name, brand, size, price, aisle,
-`image_url` and `in_stock`). `needs_fix` lists every item that needs a
+`image_url` and `in_stock`; for barcodes Kroger doesn't carry
+`elsewhere`, as in the `scan_upc` response, with the found `name`). `needs_fix` lists every item that needs a
 product picked, oldest first, in the same shape, and `needs_fix_count`
 counts them. The list isn't stored in history. A plain Markdown
 card can show it too:
@@ -966,13 +1021,16 @@ notification targets:
 | --- | --- |
 | Added and pushed | ✓ In cart: *name size* · *aisle* |
 | Out of stock | ⏳ Waiting on stock: *name* |
-| Unknown barcode | ? Unknown code *code* |
+| Unknown barcode | ? Unknown code *code*, replaced a few seconds later by ? Not at Kroger: *name* · try Target, Walmart, … when the product is found |
 | Already on the list | ↺ Already on list (qty N): *name* |
 | Needs you to pick | • Needs review: *what you typed* |
 | QR code / not a product | ⊘ Ignored: aim at the barcode |
 
 They share one notification tag, so rapid scans replace each other instead
 of piling up. With no notification targets set, nothing is sent.
+
+The "Not at Kroger" push has one button per store (Android shows the first
+three: Target, Walmart, Amazon); each opens that store's link.
 
 The "Already on list" push has an **Undo +1** button (Undo +N for a larger
 quantity). It sets the quantity back; if those units were already pushed,
@@ -1033,6 +1091,8 @@ In [`examples/`](examples/). Paste one into a new automation with
 
 - **Notify on every scan** (default off): see
   [Notify on every scan](#notify-on-every-scan).
+- **Name unknown barcodes and suggest other stores** (default on): see
+  [Barcodes Kroger doesn't carry](#barcodes-kroger-doesnt-carry).
 
 **Cart check** (its own page in the options menu): see
 [Pre-order cart check](#pre-order-cart-check).

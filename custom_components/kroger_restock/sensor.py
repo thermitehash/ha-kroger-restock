@@ -285,6 +285,9 @@ def _card_row(
         # listed under the ingredient's row (this row's product first).
         "lines": _lines(item, coordinator),
         "already_in_cart": _already_in_cart_row(item, coordinator),
+        # Not in the Kroger catalog: the product's name from outside barcode
+        # databases, and links to other stores.
+        "elsewhere": item.elsewhere if item.status == ItemStatus.UNMATCHED else None,
     }
 
 

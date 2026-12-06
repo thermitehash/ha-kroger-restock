@@ -2,6 +2,43 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.19.0: other stores for barcodes Kroger doesn't carry
+
+- **Names come from keyless sources only**: Open Food Facts (then Open
+  Beauty Facts, then Open Products Facts) and UPCitemdb's free trial
+  endpoint (100 lookups a day per IP, no sign-up). Both are asked at once;
+  the open databases' name wins (cleaner), UPCitemdb adds the Amazon ASIN.
+  Keyed APIs (Walmart affiliate, Amazon PA-API, Barcode Lookup, Go-UPC) were
+  ruled out: each needs a key or business account to be pasted somewhere.
+- **Only Amazon gets a product-page link** (`amazon.com/dp/<ASIN>`).
+  UPCitemdb's free plan does list other stores' offers, but as affiliate
+  redirects through upcitemdb.com, and in a hand check Target's went to the
+  home page and CVS's through an ad network. Store searches are predictable
+  and carry no tracking.
+- **Search by barcode at Target and CVS, by name at Walmart and
+  Walgreens.** Checked by hand on 2026-12-06 with 049000028911 (Diet Coke
+  12-pack): Target and CVS found exactly that product; Walmart found
+  nothing. Walgreens and Amazon blocked the automated check, so they search
+  by name (Amazon only without an ASIN). No name: everyone searches the
+  barcode.
+- **The lookup runs after the scan answers**, so the scanner's beep and the
+  "? Unknown code" push aren't delayed; when a name comes back the push is
+  replaced (same tag) with "? Not at Kroger: *name*" and one URI button per
+  store. Nothing found: no second push.
+- **The item is renamed only if it was still named by its barcode**, and the
+  found name is searched at Kroger; matches become the item's Fix
+  candidates. The status stays *not found* (no new status, so sensors,
+  counts and the to-do list behave as before).
+- **A late answer changes nothing** if the item was fixed or removed in the
+  meantime.
+- **Lookups are cached in memory per barcode** until Home Assistant
+  restarts (a rescan or a second unknown item doesn't call again); the
+  result itself is saved on the item.
+- **On by default** (Heather asked for it; only the barcode leaves the
+  house). Off still shows the store links, as barcode searches.
+- **No prices or stock**: none of the five stores offers them without a
+  business key, and UPCitemdb's prices were years old (2020 for Target).
+
 ## v0.18.4: order progress on the card, Kroger temperature
 
 - **The flow follows the order sensor's status** (Placed, Shopping, Ready /
