@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -431,3 +432,51 @@ async def test_no_second_push_when_nobody_knows_it(
     await scan(hass, upc=UPC)
     await hass.async_block_till_done()
     assert [c.data["message"] for c in notified] == [f"? Unknown code {UPC}"]
+
+
+async def test_items_from_before_get_links_and_names(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    elsewhere_db: FakeBarcodeDatabases,
+) -> None:
+    """Unmatched items scanned before v0.19.0 have no ``elsewhere`` stored."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "lookup_elsewhere": False},
+    )
+    await hass.async_block_till_done()
+    await scan(hass, upc=UPC)
+    await scan(hass, upc="3612623986202")
+    coordinator = setup_integration.runtime_data.coordinator
+    for item in coordinator.items:
+        item.elsewhere = None
+    coordinator.mark_changed()
+    await hass.async_block_till_done()
+
+    # The card gets barcode searches even before anything is backfilled.
+    rows = {r["name"]: r for r in hass.states.get(SENSOR).attributes["items"]}
+    assert len(rows[UPC]["elsewhere"]["stores"]) == 5
+    assert rows["3612623986202"]["elsewhere"]["upc"] == "3612623986202"
+
+    # At startup the lookups run for them, without pushes.
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "lookup_elsewhere": True},
+    )
+    await hass.async_block_till_done()
+    coordinator = setup_integration.runtime_data.coordinator
+    for item in coordinator.items:
+        item.elsewhere = None
+    elsewhere_db.known[UPC] = DIET_COKE
+    with patch("custom_components.kroger_restock.coordinator.BACKFILL_SPACING", 0):
+        coordinator._backfill_elsewhere()
+        await hass.async_block_till_done()
+    assert elsewhere_db.calls == [UPC, "3612623986202"]
+    by_name = {i.name: i for i in coordinator.items}
+    assert by_name[DIET_COKE.name].elsewhere["carried"] == [
+        "target",
+        "walmart",
+        "amazon",
+    ]
+    assert by_name["3612623986202"].elsewhere["name"] is None
+    assert len(by_name["3612623986202"].elsewhere["stores"]) == 5

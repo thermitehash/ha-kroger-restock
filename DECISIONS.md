@@ -2,6 +2,17 @@
 
 Decisions made while building, each with a one-line reason. Newest first.
 
+## v0.19.1: older unmatched items
+
+- **The card always gets links for an unmatched barcode**: when an item has
+  no stored `elsewhere` (scanned before v0.19.0), the sensor builds the
+  barcode searches on the fly, so nothing waits on a restart or a lookup.
+- **Names for those items are looked up once at startup**, in the
+  background, 10 s apart (UPCitemdb's free tier allows 6 lookups a minute),
+  and never send a push: they weren't just scanned. Only items with no
+  `elsewhere` at all are looked up; an item whose lookup found nothing isn't
+  retried.
+
 ## v0.19.0: other stores for barcodes Kroger doesn't carry
 
 - **Names come from keyless sources only**: Open Food Facts (then Open

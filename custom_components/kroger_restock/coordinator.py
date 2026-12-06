@@ -136,6 +136,10 @@ def async_create_auth_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
 
+# Seconds between background name lookups for older unmatched items.
+BACKFILL_SPACING = 10
+
+
 def scan_notification_text(response: dict[str, Any]) -> str | None:
     """Short text for the per-scan push."""
     result = response.get("result")
@@ -1192,6 +1196,7 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
     @callback
     def async_start(self) -> None:
         """Start the periodic stock check and the order-window tick."""
+        self._backfill_elsewhere()
         if self._needs_revalidation:
             self.config_entry.async_create_background_task(
                 self.hass,
@@ -1919,7 +1924,43 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
             "kroger_restock scan notice",
         )
 
-    async def _async_find_elsewhere(self, item_id: str, code: str) -> None:
+    def _backfill_elsewhere(self) -> None:
+        """Give unmatched items from before v0.19.0 their other-store links.
+
+        The barcode searches are set at once; the name lookups run in the
+        background, one every ``BACKFILL_SPACING`` seconds (UPCitemdb's free
+        tier allows 6 a minute), with no pushes.
+        """
+        codes: list[tuple[str, str]] = []
+        for item in self.data.items:
+            if item.status != ItemStatus.UNMATCHED or item.elsewhere is not None:
+                continue
+            code = item.raw_code or (item.name if item.name.isdigit() else None)
+            if not code:
+                continue
+            item.elsewhere = elsewhere.suggestions(
+                elsewhere.barcode_for_lookup(code), None
+            )
+            codes.append((item.id, code))
+        if not codes:
+            return
+        self._changed()
+        if self.lookup_elsewhere:
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_backfill_lookups(codes),
+                "kroger_restock other stores backfill",
+            )
+
+    async def _async_backfill_lookups(self, codes: list[tuple[str, str]]) -> None:
+        for index, (item_id, code) in enumerate(codes):
+            if index:
+                await asyncio.sleep(BACKFILL_SPACING)
+            await self._async_find_elsewhere(item_id, code, notify=False)
+
+    async def _async_find_elsewhere(
+        self, item_id: str, code: str, notify: bool = True
+    ) -> None:
         """Name an unmatched barcode and point at other stores.
 
         Runs after the scan has answered. Sets the item's ``elsewhere`` links,
@@ -1958,7 +1999,8 @@ class KrogerRestockCoordinator(DataUpdateCoordinator[RestockData]):
                     plausible_matches(found, results) or results, found
                 )
             self._changed()
-        self._notify_elsewhere(item)
+        if notify:
+            self._notify_elsewhere(item)
 
     def _notify_elsewhere(self, item: ListItem) -> None:
         """Replace the "Unknown code" push with the product and store links."""

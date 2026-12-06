@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import KrogerConfigEntry
+from . import KrogerConfigEntry, elsewhere
 from .const import DECISION_STATUSES, DOMAIN, ItemStatus
 from .coordinator import KrogerRestockCoordinator
 from .entity import KrogerRestockEntity
@@ -287,8 +287,20 @@ def _card_row(
         "already_in_cart": _already_in_cart_row(item, coordinator),
         # Not in the Kroger catalog: the product's name from outside barcode
         # databases, and links to other stores.
-        "elsewhere": item.elsewhere if item.status == ItemStatus.UNMATCHED else None,
+        "elsewhere": _elsewhere_row(item),
     }
+
+
+def _elsewhere_row(item: ListItem) -> dict[str, Any] | None:
+    """Other-store links for an unmatched barcode (barcode searches at least)."""
+    if item.status != ItemStatus.UNMATCHED:
+        return None
+    if item.elsewhere:
+        return item.elsewhere
+    code = item.raw_code or (item.name if item.name.isdigit() else None)
+    if not code:
+        return None
+    return elsewhere.suggestions(elsewhere.barcode_for_lookup(code), None)
 
 
 def _already_in_cart_row(
